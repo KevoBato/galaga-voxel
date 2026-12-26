@@ -41,7 +41,7 @@ jobs:
         run: cp "${{ matrix.bin_path }}" "${{ matrix.artifact_name }}"
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact_name }}
           path: ${{ matrix.artifact_name }}
@@ -70,7 +70,7 @@ jobs:
         run: bash linux/build.sh
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: galaga-linux-x86_64.AppImage
           path: target/linux/galaga-linux-x86_64.AppImage
@@ -92,7 +92,7 @@ jobs:
         run: bash ios/build.sh && cp target/ios/Galaga.ipa galaga-iphone.ipa
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: galaga-iphone.ipa
           path: galaga-iphone.ipa
