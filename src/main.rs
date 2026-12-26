@@ -63,10 +63,13 @@ fn load_roms() -> Roms {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Input methods can swallow keys.
+    #[cfg(target_os = "linux")]
+    std::env::set_var("XMODIFIERS", "@im=none");
     // Before any window, so Windows doesn't rescale them.
     let monitor = monitor_size();
     let roms = load_roms();
-    let home = rom::home();
+    let home = rom::data();
     let (settings_file, scores_file) = (home.join(settings::FILE), home.join(settings::SCORES_FILE));
     let mut settings = Settings::load(&settings_file);
     settings.fullscreen |= args.iter().any(|a| a == "--fullscreen");
@@ -169,7 +172,13 @@ fn run(
     let test = args.iter().position(|a| a == "--test-window").and_then(|i| args.get(i + 1)?.parse::<u32>().ok());
     let mut drawn = 0;
 
+    #[cfg(target_os = "linux")]
+    galaga_voxel::linux::quit_when_asked();
     while window.is_open() && test.is_none_or(|n| drawn < n) {
+        #[cfg(target_os = "linux")]
+        if galaga_voxel::linux::asked_to_quit() {
+            break;
+        }
         let dt = last_frame.elapsed().as_secs_f32();
         last_frame = Instant::now();
         // Controllers report to every program, so listen only when in front.

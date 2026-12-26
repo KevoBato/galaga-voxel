@@ -105,6 +105,23 @@ impl Pads {
                 }
             });
         }
+        #[cfg(target_os = "linux")]
+        {
+            let (state, running) = (state.clone(), running.clone());
+            std::thread::spawn(move || {
+                let mut reader = match crate::sdl::Reader::new() {
+                    Ok(reader) => reader,
+                    Err(e) => return eprintln!("galaga: no controllers: {e}"),
+                };
+                while running.load(Ordering::Relaxed) {
+                    let now = reader.read();
+                    if let Ok(mut s) = state.lock() {
+                        *s = now;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(3));
+                }
+            });
+        }
         Self { state, running }
     }
 

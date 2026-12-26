@@ -3,13 +3,13 @@
 //! `Gpu::new` fails where this isn't possible; the caller then shows the
 //! classic view with the processor.
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub use card::Gpu;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub use stub::Gpu;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod stub {
     use crate::scene::Frame;
 
@@ -40,16 +40,93 @@ mod stub {
     }
 }
 
-#[cfg(windows)]
+/// The older OpenGL functions, which Windows has in its own library.
+#[cfg(target_os = "linux")]
+#[allow(non_snake_case)]
+mod older {
+    use std::ffi::c_void;
+
+    pub const GL_BLEND: u32 = 0x0BE2;
+    pub const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
+    pub const GL_DEPTH_BUFFER_BIT: u32 = 0x0100;
+    pub const GL_DEPTH_TEST: u32 = 0x0B71;
+    pub const GL_FLOAT: u32 = 0x1406;
+    pub const GL_LESS: u32 = 0x0201;
+    pub const GL_NEAREST: u32 = 0x2600;
+    pub const GL_ONE: u32 = 1;
+    pub const GL_ONE_MINUS_SRC_ALPHA: u32 = 0x0303;
+    pub const GL_RENDERER: u32 = 0x1F01;
+    pub const GL_SRC_ALPHA: u32 = 0x0302;
+    pub const GL_TEXTURE_2D: u32 = 0x0DE1;
+    pub const GL_TEXTURE_MAG_FILTER: u32 = 0x2800;
+    pub const GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
+    pub const GL_TEXTURE_WRAP_S: u32 = 0x2802;
+    pub const GL_TEXTURE_WRAP_T: u32 = 0x2803;
+    pub const GL_TRIANGLES: u32 = 0x0004;
+    pub const GL_UNSIGNED_BYTE: u32 = 0x1401;
+    pub const GL_VERSION: u32 = 0x1F02;
+
+    /// Wraps functions the driver hands out by name, as with the newer ones.
+    macro_rules! by_name {
+        ($(fn $name:ident($($arg:ident: $kind:ty),*) $(-> $ret:ty)?;)*) => {
+            /// Checks that the driver has them all.
+            pub fn load() -> Result<(), String> {
+                $(if crate::linux::gl_function(concat!(stringify!($name), "\0")).is_none() {
+                    return Err(concat!("the driver lacks ", stringify!($name)).into());
+                })*
+                Ok(())
+            }
+            $(#[allow(clippy::too_many_arguments)]
+            pub unsafe fn $name($($arg: $kind),*) $(-> $ret)? {
+                static AT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+                let at = *AT.get_or_init(|| {
+                    crate::linux::gl_function(concat!(stringify!($name), "\0")).expect("checked by `load`") as usize
+                });
+                std::mem::transmute::<usize, unsafe extern "C" fn($($kind),*) $(-> $ret)?>(at)($($arg),*)
+            })*
+        };
+    }
+
+    by_name! {
+        fn glBindTexture(target: u32, texture: u32);
+        fn glBlendFunc(from: u32, to: u32);
+        fn glClear(what: u32);
+        fn glClearColor(r: f32, g: f32, b: f32, a: f32);
+        fn glDepthFunc(test: u32);
+        fn glDepthMask(on: u8);
+        fn glDisable(what: u32);
+        fn glDrawArrays(shape: u32, first: i32, count: i32);
+        fn glGetError() -> u32;
+        fn glEnable(what: u32);
+        fn glGenTextures(n: i32, out: *mut u32);
+        fn glGetString(what: u32) -> *const u8;
+        fn glReadPixels(x: i32, y: i32, w: i32, h: i32, format: u32, kind: u32, out: *mut c_void);
+        fn glTexImage2D(
+            target: u32, level: i32, internal: i32, w: i32, h: i32, border: i32, format: u32, kind: u32,
+            pixels: *const c_void
+        );
+        fn glTexParameteri(target: u32, name: u32, value: i32);
+        fn glViewport(x: i32, y: i32, w: i32, h: i32);
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 mod card {
     use std::collections::HashMap;
     use std::ffi::{c_char, c_void, CStr};
 
+    #[cfg(windows)]
     use windows_sys::Win32::Foundation::HWND;
+    #[cfg(windows)]
     use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC, HDC};
+    #[cfg(windows)]
     use windows_sys::Win32::Graphics::OpenGL::*;
 
+    #[cfg(target_os = "linux")]
+    use super::older::*;
     use crate::game::W;
+    #[cfg(target_os = "linux")]
+    use crate::linux::Surface;
     use crate::scene::{Frame, Solid, Spot, MAX_LIGHTS};
     use crate::voxel::{Mesh, FLOATS};
 
@@ -72,9 +149,15 @@ mod card {
     const LINK_STATUS: u32 = 0x8B82;
 
     /// Finds an OpenGL function by its nul-ended name.
+    #[cfg(windows)]
     unsafe fn find(name: &'static str) -> Option<unsafe extern "system" fn() -> isize> {
         // Some drivers return 1, 2, 3 or -1 for "missing".
         wglGetProcAddress(name.as_ptr()).filter(|f| !matches!(*f as usize as isize, -1..=3))
+    }
+
+    #[cfg(target_os = "linux")]
+    unsafe fn find(name: &'static str) -> Option<unsafe extern "system" fn() -> isize> {
+        crate::linux::gl_function(name).map(|f| std::mem::transmute(f))
     }
 
     /// Declares the OpenGL functions newer than 1.1, which the driver hands
@@ -278,12 +361,22 @@ void main() {
     }
 
     /// The window's OpenGL context.
+    #[cfg(windows)]
     struct Surface {
         window: HWND,
         dc: HDC,
         context: HGLRC,
     }
 
+    #[cfg(windows)]
+    impl Surface {
+        fn swap(&self) {
+            // SAFETY: `dc` belongs to the open window, whose context is current.
+            unsafe { SwapBuffers(self.dc) };
+        }
+    }
+
+    #[cfg(windows)]
     impl Drop for Surface {
         fn drop(&mut self) {
             // SAFETY: both handles came from `new` and are released once.
@@ -314,6 +407,7 @@ void main() {
     impl Gpu {
         /// Sets the window up for the graphics card. Call before anything
         /// else is drawn in it, and drop the `Gpu` before the window.
+        #[cfg(windows)]
         pub fn new(window: &minifb::Window) -> Result<Self, String> {
             let hwnd = window.get_window_handle() as HWND;
             // SAFETY: the window is open, the context is made current on this
@@ -348,6 +442,15 @@ void main() {
             }
         }
 
+        /// As on Windows.
+        #[cfg(target_os = "linux")]
+        pub fn new(window: &minifb::Window) -> Result<Self, String> {
+            let surface = Surface::new(window.get_window_handle() as std::ffi::c_ulong)?;
+            load()?;
+            // SAFETY: the surface's context is current on this thread.
+            unsafe { Self::set_up(surface) }
+        }
+
         unsafe fn set_up(surface: Surface) -> Result<Self, String> {
             let text = |what: u32| {
                 let p = glGetString(what);
@@ -360,6 +463,7 @@ void main() {
                 return Err(format!("needs OpenGL 3.3, but {name} has {version}"));
             }
             // No waiting for the monitor: `FrameClock` sets the pace.
+            #[cfg(windows)]
             if let Some(f) = find("wglSwapIntervalEXT\0") {
                 let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f);
                 set(0);
@@ -563,12 +667,12 @@ void main() {
 
         /// Shows what was drawn.
         pub fn present(&mut self) {
-            // SAFETY: `dc` belongs to the open window, whose context is current.
+            // SAFETY: the context is current.
             unsafe {
                 self.finish();
                 self.copy(self.canvas.done, 0);
-                SwapBuffers(self.surface.dc);
             }
+            self.surface.swap();
         }
 
         /// Sets what is the same for everything solid.

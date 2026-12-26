@@ -93,7 +93,13 @@ pub fn monitor_size() -> (usize, usize) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn monitor_size() -> (usize, usize) {
+    let [_, _, w, h] = crate::linux::monitor().unwrap_or([0, 0, 1920, 1080]);
+    (w as usize, h as usize)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn monitor_size() -> (usize, usize) {
     (1920, 1080)
 }
@@ -147,7 +153,14 @@ pub fn set_fullscreen(window: *mut std::ffi::c_void, on: bool, saved: &mut Optio
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn set_fullscreen(window: *mut std::ffi::c_void, on: bool, saved: &mut Option<Windowed>) {
+    let mut place = saved.take().map(|w| w.rect);
+    crate::linux::set_fullscreen(window as std::ffi::c_ulong, on, &mut place);
+    *saved = place.map(|rect| Windowed { style: 0, rect });
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn set_fullscreen(_: *mut std::ffi::c_void, _: bool, _: &mut Option<Windowed>) {}
 
 #[cfg(test)]

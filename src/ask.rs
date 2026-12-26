@@ -30,7 +30,7 @@ pub fn for_zip(why: Option<String>) -> Option<Roms> {
 
 #[cfg(not(windows))]
 pub fn for_zip(why: Option<String>) -> Option<Roms> {
-    eprintln!("galaga: {}", why.unwrap_or_else(|| "put your galaga.zip (MAME, Namco rev. B) beside the game".into()));
+    eprintln!("galaga: {}", why.unwrap_or_else(|| "put your galaga.zip (MAME, Namco rev. B) beside the game or, on Batocera, in roms/mame".into()));
     None
 }
 

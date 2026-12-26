@@ -43,6 +43,8 @@ impl Queue {
 pub struct Audio {
     queue: Arc<Mutex<Queue>>,
     running: Arc<AtomicBool>,
+    #[cfg(target_os = "linux")]
+    _player: Option<crate::sdl::Player>,
 }
 
 impl Default for Audio {
@@ -60,7 +62,14 @@ impl Audio {
             let (queue, running) = (queue.clone(), running.clone());
             std::thread::spawn(move || windows::play(&queue, &running));
         }
-        Self { queue, running }
+        #[cfg(target_os = "linux")]
+        let _player = crate::sdl::Player::new(queue.clone()).map_err(|e| eprintln!("galaga: no sound: {e}")).ok();
+        Self {
+            queue,
+            running,
+            #[cfg(target_os = "linux")]
+            _player,
+        }
     }
 
     pub fn push(&self, sound: &[i16]) {

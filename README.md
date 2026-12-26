@@ -2,11 +2,14 @@
 
 *An unofficial fan project, not affiliated with or endorsed by Bandai Namco.*
 
-Galaga (1981) on Windows, from your own `galaga.zip`. It has the classic arcade view,
+Galaga (1981) on Windows and Linux, from your own `galaga.zip`. It has the classic arcade view,
 a voxel view with every ship a solid model in a 3D starfield, and first and third person views.
 
 No ROM data is included. You need the MAME set `galaga` (Namco rev. B). Put `galaga.zip` beside the
 program or in a `roms` folder there, or choose it when the game asks.
+
+On Linux the AppImage also looks in `~/.local/share/galaga-voxel` (where settings and scores are kept) and in
+Batocera's `roms/mame`. For Batocera's Ports, see [`linux/batocera`](linux/batocera).
 
 ## Controls
 
@@ -29,6 +32,8 @@ The 3D views need a graphics card with OpenGL 3.3. Its models are made from your
 ## Building
 
 `cargo build --release` needs Rust and a C compiler (Visual Studio Build Tools on Windows).
+
+On Linux, `linux/build.sh` makes the AppImage; run it on Ubuntu 22.04 so it starts on older systems too.
 
 `cargo test --release` needs no ROMs. With `roms/galaga.zip` in place,
 `cargo test --release -- --include-ignored` also plays the game and compares 12,000 frames of memory,

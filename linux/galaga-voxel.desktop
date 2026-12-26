@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Galaga Voxel
+Comment=The 1981 arcade game in 3D
+Exec=galaga-voxel
+Icon=galaga-voxel
+Categories=Game;ArcadeGame;
+Terminal=false

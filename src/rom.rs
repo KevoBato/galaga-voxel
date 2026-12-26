@@ -87,12 +87,32 @@ pub fn home() -> PathBuf {
     std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf())).unwrap_or_default()
 }
 
+/// The folder settings and scores are kept in.
+pub fn data() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        let folder = crate::linux::data_dir();
+        if let Err(e) = std::fs::create_dir_all(&folder) {
+            eprintln!("galaga: could not make {}: {e}", folder.display());
+        }
+        folder
+    }
+    #[cfg(not(target_os = "linux"))]
+    home()
+}
+
 /// The first good `galaga.zip` in the working folder, the program's or one
 /// above it, or a `roms` folder in those. The error is what was wrong with
 /// one, or None if there was none.
 pub fn find() -> Result<Roms, Option<String>> {
     let mut folders: Vec<PathBuf> = std::env::current_dir().into_iter().collect();
     folders.extend(home().ancestors().map(Path::to_path_buf));
+    #[cfg(target_os = "linux")]
+    {
+        folders.extend(crate::linux::appimage_dir());
+        folders.push(crate::linux::data_dir());
+        folders.extend(crate::linux::BATOCERA_ROMS.map(PathBuf::from));
+    }
     let mut problem = None;
     for zip in folders.iter().flat_map(|f| [f.join(ZIP), f.join("roms").join(ZIP)]).filter(|z| z.is_file()) {
         match Roms::read(&zip) {
