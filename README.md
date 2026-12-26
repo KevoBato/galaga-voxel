@@ -1,4 +1,6 @@
-<h1 align="center">Galaga Voxel</h1>
+<h1 align="center">
+  <img src="docs/logo.png" alt="Galaga Voxel, with voxel models of a bee, the fighter and a Boss Galaga" width="640" />
+</h1>
 
 <p align="center"><em>An unofficial fan project, not affiliated with or endorsed by Bandai Namco.</em></p>
 
