@@ -48,6 +48,7 @@ pub enum Action {
 enum Item {
     Resume,
     NewGame(u8),
+    View,
     Volume,
     Lives,
     Difficulty,
@@ -56,9 +57,9 @@ enum Item {
     Quit,
 }
 
-const ITEMS: [Item; 9] = [
-    Item::Resume, Item::NewGame(1), Item::NewGame(2), Item::Volume, Item::Lives, Item::Difficulty, Item::FullScreen,
-    Item::DeadZone, Item::Quit,
+const ITEMS: [Item; 10] = [
+    Item::Resume, Item::NewGame(1), Item::NewGame(2), Item::View, Item::Volume, Item::Lives, Item::Difficulty,
+    Item::FullScreen, Item::DeadZone, Item::Quit,
 ];
 
 const NOTES: [&str; 7] = [
@@ -66,8 +67,8 @@ const NOTES: [&str; 7] = [
     "FIRE   SPACE, A, X OR TRIGGER",
     "COIN   5",
     "START  1 OR 2, OR START",
+    "VIEW   F1 CLASSIC, F3 VOXEL",
     "FULL SCREEN  F11",
-    "",
     "LIVES CHANGE WITH THE NEXT GAME",
 ];
 
@@ -77,6 +78,7 @@ impl Item {
             Self::Resume => "RESUME",
             Self::NewGame(1) => "NEW GAME",
             Self::NewGame(_) => "NEW 2 PLAYER GAME",
+            Self::View => "VIEW",
             Self::Volume => "VOLUME",
             Self::Lives => "LIVES",
             Self::Difficulty => "DIFFICULTY",
@@ -89,6 +91,7 @@ impl Item {
     /// Its setting in words, or None for something that isn't a setting.
     fn value(self, s: &Settings) -> Option<String> {
         Some(match self {
+            Self::View => s.view.name().into(),
             Self::Volume if s.volume == 0 => "OFF".into(),
             Self::Volume => format!("{}%", s.volume * 100 / MAX_VOLUME),
             Self::Lives => LIVES[s.lives].0.to_string(),
@@ -102,6 +105,7 @@ impl Item {
     fn change(self, s: &mut Settings, by: i32) {
         let step = |at: usize, len: usize| (at as i32 + by).rem_euclid(len as i32) as usize;
         match self {
+            Self::View => s.view = s.view.step(by),
             Self::Volume => s.volume = (s.volume as i32 + by).clamp(0, MAX_VOLUME as i32) as u32,
             Self::Lives => s.lives = step(s.lives, LIVES.len()),
             Self::Difficulty => s.difficulty = step(s.difficulty, DIFFICULTIES.len()),
@@ -199,7 +203,7 @@ impl Menu {
         };
         let middle = |t: &str| (COLS - t.chars().count() as i32) * 4;
         text("GALAGA", middle("GALAGA"), 8, red);
-        let mut y = 30;
+        let mut y = 27;
         for (i, item) in ITEMS.iter().enumerate() {
             let chosen = i == self.row;
             let rgb = if chosen { yellow } else { white };
@@ -211,12 +215,12 @@ impl Menu {
                 let v = if chosen { format!("< {v} >") } else { format!("{v}  ") };
                 text(&v, (COLS - 1 - v.chars().count() as i32) * 8, y, if chosen { yellow } else { blue });
             }
-            y += 13;
+            y += 12;
         }
-        y += 6;
+        y += 4;
         for note in NOTES {
             text(note, 20, y, grey);
-            y += 11;
+            y += 10;
         }
         let pad = pad.map_or("NO CONTROLLER FOUND".to_string(), |p| format!("{p} CONTROLLER"));
         text(&pad, middle(&pad), ROWS * 8 - 10, grey);

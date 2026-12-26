@@ -24,9 +24,16 @@ const int16_t *gx_audio(const Gx *x);
 /* A byte of the board's RAM, $8000-$9FFF. */
 uint8_t gx_peek(const Gx *x, uint16_t addr);
 void gx_poke(Gx *x, uint16_t addr, uint8_t value);
-/* A tile's 64 pens, or a sprite's 256. */
+/* A tile's 64 pens. */
 const uint8_t *gx_tile(const Gx *x, int code);
-const uint8_t *gx_sprite(const Gx *x, int code);
+/* A sprite piece's 256 pixels, or a tile's 64, in one of its 64 colourings:
+   0xFFRRGGBB, or 0 where nothing is drawn. */
+void gx_sprite_rgb(const Gx *x, int code, int colour, uint32_t *out);
+void gx_tile_rgb(const Gx *x, int code, int colour, uint32_t *out);
+/* The picture latches $A000-$A007: 5 shows the stars, 7 turns the screen. */
+uint8_t gx_latch(const Gx *x, int n);
+/* How far the starfield has moved, 0-65534. */
+int gx_star_origin(const Gx *x);
 /* The ROM address reached that the core lacks, or 0. */
 uint16_t gx_unported(const Gx *x);
 #endif

@@ -67,5 +67,25 @@ void gx_poke(Gx *x, uint16_t addr, uint8_t value)
 }
 
 const uint8_t *gx_tile(const Gx *x, int code) { return &x->video.tiles[code & 0xFF][0][0]; }
-const uint8_t *gx_sprite(const Gx *x, int code) { return &x->video.sprites[code & 0x7F][0][0]; }
+
+void gx_sprite_rgb(const Gx *x, int code, int colour, uint32_t *out)
+{
+    const uint8_t *pens = &x->video.sprites[code & 0x7F][0][0];
+    for (int i = 0; i < 256; i++) {
+        uint8_t lk = x->video.sprite_lookup[((colour & 0x3F) * 4 + pens[i]) & 0xFF];
+        out[i] = lk == 15 ? 0 : 0xFF000000u | x->video.palette[lk];
+    }
+}
+
+void gx_tile_rgb(const Gx *x, int code, int colour, uint32_t *out)
+{
+    const uint8_t *pens = &x->video.tiles[code & 0xFF][0][0];
+    for (int i = 0; i < 64; i++) {
+        uint8_t lk = x->video.tile_lookup[(colour & 0x3F) * 4 + pens[i]];
+        out[i] = lk == 15 ? 0 : 0xFF000000u | x->video.palette[16 + lk];
+    }
+}
+
+uint8_t gx_latch(const Gx *x, int n) { return x->sim.g.vlatch[n & 7] & 1; }
+int gx_star_origin(const Gx *x) { return x->sim.star_origin; }
 uint16_t gx_unported(const Gx *x) { return x->sim.g.unported; }

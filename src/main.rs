@@ -9,10 +9,12 @@ use galaga_voxel::audio::Audio;
 use galaga_voxel::display::{monitor_size, set_fullscreen, Scaler};
 use galaga_voxel::frame_clock::{FrameCap, FrameClock};
 use galaga_voxel::game::{self, Game, Starter, H, SCORES, W};
+use galaga_voxel::gpu::Gpu;
 use galaga_voxel::menu::{self, Action, Menu, Presses};
 use galaga_voxel::pad::{self, PadState, Pads};
 use galaga_voxel::rom::{self, Roms};
-use galaga_voxel::settings::{self, save, Settings};
+use galaga_voxel::scene::Scene;
+use galaga_voxel::settings::{self, save, Settings, View};
 use minifb::{Key, KeyRepeat, ScaleMode, Window, WindowOptions};
 
 /// Ticks a changed score table must rest before it is saved.
@@ -68,6 +70,9 @@ fn main() {
     let (settings_file, scores_file) = (home.join(settings::FILE), home.join(settings::SCORES_FILE));
     let mut settings = Settings::load(&settings_file);
     settings.fullscreen |= args.iter().any(|a| a == "--fullscreen");
+    if args.iter().any(|a| a == "--voxel") {
+        settings.view = View::Voxel;
+    }
     let mut game = Game::new(&roms, settings.lives, settings.difficulty);
     if let Ok(table) = std::fs::read(&scores_file) {
         game.set_scores(&table);
@@ -82,15 +87,58 @@ fn main() {
     // FrameClock keeps the time.
     window.set_target_fps(0);
     let mut windowed = None;
+    // Declared after the window, so it is closed first.
+    let mut gpu = Gpu::new(&window).map_err(|e| eprintln!("galaga: only the classic view: {e}")).ok();
+    if let Some(i) = args.iter().position(|a| a == "--shots") {
+        let gpu = gpu.as_mut().expect("--shots needs the graphics card");
+        return shots(&args[i + 1..], &mut game, gpu);
+    }
     if settings.fullscreen {
         set_fullscreen(window.get_window_handle().cast(), true, &mut windowed);
         window.set_cursor_visibility(false);
     }
-    run(&mut window, &mut game, &mut settings, windowed, &settings_file, &scores_file, &args);
+    run(&mut window, gpu.as_mut(), &mut game, &mut settings, windowed, &settings_file, &scores_file, &args);
 }
 
+/// `--shots FOLDER WIDTH HEIGHT TICK... [menu]` plays by itself from the start of a
+/// game and saves the voxel view at those ticks, for checking how it looks.
+fn shots(args: &[String], game: &mut Game, gpu: &mut Gpu) {
+    let number = |i: usize| args[i].parse::<usize>().expect("a number");
+    let (w, h) = (number(1), number(2));
+    let mut scene = Scene::new();
+    let mut starter = Starter::new(1);
+    while let Some(held) = starter.step(game.playing()) {
+        game.tick(held);
+        scene.tick(game);
+    }
+    let ticks: Vec<usize> = args[3..].iter().filter_map(|a| a.parse().ok()).collect();
+    let last = ticks.iter().copied().max().unwrap_or(0);
+    let mut slowest = std::time::Duration::ZERO;
+    for t in 1..=last {
+        let way = if t / 70 % 2 == 0 { game::LEFT } else { game::RIGHT };
+        game.tick(way | if t % 8 < 4 { game::FIRE } else { 0 });
+        scene.tick(game);
+        let began = Instant::now();
+        gpu.draw_scene(&scene.frame(0.5, (w, h)));
+        slowest = slowest.max(began.elapsed());
+        if ticks.contains(&t) {
+            if args.iter().any(|a| a == "menu") {
+                let (mut menu, mut letters) = (Menu::default(), vec![0; w * h]);
+                menu.open();
+                menu.draw(&Settings::default(), None, game, &mut letters, w, h);
+                gpu.draw_over(Some(&letters), 0.75);
+            }
+            let px = gpu.read_back().iter().map(|p| p | 0xFF00_0000).collect();
+            let png = galaga_voxel::png::encode(&galaga_voxel::png::Image { w, h, px });
+            save(&Path::new(&args[0]).join(format!("voxel-{t}.png")), &png);
+        }
+    }
+    println!("{}: slowest picture took {slowest:?} to ask for", gpu.name());
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run(
-    window: &mut Window, game: &mut Game, settings: &mut Settings,
+    window: &mut Window, mut gpu: Option<&mut Gpu>, game: &mut Game, settings: &mut Settings,
     mut windowed: Option<galaga_voxel::display::Windowed>, settings_file: &Path, scores_file: &Path, args: &[String],
 ) {
     let audio = Audio::new();
@@ -100,6 +148,9 @@ fn run(
     let mut starter: Option<Starter> = None;
     let mut last_pad = PadState::default();
     let mut scaler = Scaler::default();
+    let mut scene = Scene::new();
+    // The menu's letters, for drawing over the voxel view.
+    let mut letters: Vec<u32> = Vec::new();
     let mut saved = settings.clone();
     let mut table: [u8; SCORES] = game.scores();
     let mut table_rest = 0;
@@ -142,6 +193,19 @@ fn run(
         if window.is_key_pressed(Key::F11, KeyRepeat::No) {
             settings.fullscreen = !settings.fullscreen;
         }
+        for (key, view) in [(Key::F1, View::Classic), (Key::F3, View::Voxel)] {
+            if window.is_key_pressed(key, KeyRepeat::No) {
+                settings.view = view;
+            }
+        }
+        for (button, by) in [(pad::RB, 1), (pad::LB, -1)] {
+            if pad.held(button) && !last_pad.held(button) {
+                settings.view = settings.view.step(by);
+            }
+        }
+        if gpu.is_none() {
+            settings.view = View::Classic;
+        }
         if settings.fullscreen != before.fullscreen {
             set_fullscreen(window.get_window_handle().cast(), settings.fullscreen, &mut windowed);
             window.set_cursor_visibility(!settings.fullscreen);
@@ -178,6 +242,7 @@ fn run(
             }
             game.tick(held);
             audio.push(game.sound());
+            scene.tick(game);
             let now = game.scores();
             table_rest = if now == table { 0 } else { table_rest + 1 };
             if table_rest > SCORES_REST {
@@ -187,14 +252,38 @@ fn run(
         }
 
         let size = window.get_size();
-        let changed = ticks > 0 || pressed != 0 || was_open != menu.is_open() || size != last_size || pad.kind != last_pad.kind;
+        let voxel = settings.view == View::Voxel;
+        let changed = (voxel && !menu.is_open()) || *settings != before || ticks > 0 || pressed != 0 || was_open != menu.is_open() || size != last_size || pad.kind != last_pad.kind;
         last_pad = pad;
         // A minimized window has no size.
         if changed && size.0 > 0 && size.1 > 0 {
             last_size = size;
-            let out = scaler.fit(game.picture(), size.0, size.1);
-            menu.draw(settings, pad.kind.map(|k| k.label()), game, out, size.0, size.1);
-            window.update_with_buffer(out, size.0, size.1).expect("Could not draw in the window");
+            let label = pad.kind.map(|k| k.label());
+            match gpu.as_deref_mut() {
+                Some(gpu) if voxel => {
+                    let alpha = if menu.is_open() { 1.0 } else { clock.alpha() };
+                    gpu.draw_scene(&scene.frame(alpha, size));
+                    if menu.is_open() {
+                        letters.clear();
+                        letters.resize(size.0 * size.1, 0);
+                        menu.draw(settings, label, game, &mut letters, size.0, size.1);
+                        gpu.draw_over(Some(&letters), 0.75);
+                    }
+                    gpu.present();
+                    window.update();
+                }
+                gpu => {
+                    let out = scaler.fit(game.picture(), size.0, size.1);
+                    menu.draw(settings, label, game, out, size.0, size.1);
+                    if let Some(gpu) = gpu {
+                        gpu.draw_picture(out, size);
+                        gpu.present();
+                        window.update();
+                    } else {
+                        window.update_with_buffer(out, size.0, size.1).expect("Could not draw in the window");
+                    }
+                }
+            }
             drawn += 1;
         } else {
             window.update();

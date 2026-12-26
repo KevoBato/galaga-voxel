@@ -42,6 +42,10 @@ extern "C" {
     fn gx_peek(x: *const Gx, addr: u16) -> u8;
     fn gx_poke(x: *mut Gx, addr: u16, value: u8);
     fn gx_tile(x: *const Gx, code: i32) -> *const u8;
+    fn gx_sprite_rgb(x: *const Gx, code: i32, colour: i32, out: *mut u32);
+    fn gx_tile_rgb(x: *const Gx, code: i32, colour: i32, out: *mut u32);
+    fn gx_latch(x: *const Gx, n: i32) -> u8;
+    fn gx_star_origin(x: *const Gx) -> i32;
     fn gx_unported(x: *const Gx) -> u16;
 }
 
@@ -141,6 +145,30 @@ impl Game {
     pub fn letter(&self, code: u8) -> [[bool; 8]; 8] {
         let pens = unsafe { std::slice::from_raw_parts(gx_tile(self.core.as_ptr(), i32::from(code)), 64) };
         std::array::from_fn(|y| std::array::from_fn(|x| pens[y * 8 + x] != 0))
+    }
+
+    /// A 16 by 16 sprite piece: 0xFFRRGGBB, or 0 where nothing is drawn.
+    pub fn sprite_picture(&self, code: u8, colour: u8) -> [u32; 256] {
+        let mut out = [0; 256];
+        unsafe { gx_sprite_rgb(self.core.as_ptr(), i32::from(code), i32::from(colour), out.as_mut_ptr()) };
+        out
+    }
+
+    /// The same for an 8 by 8 tile.
+    pub fn tile_picture(&self, code: u8, colour: u8) -> [u32; 64] {
+        let mut out = [0; 64];
+        unsafe { gx_tile_rgb(self.core.as_ptr(), i32::from(code), i32::from(colour), out.as_mut_ptr()) };
+        out
+    }
+
+    /// Whether the picture is turned round, for a second player across a table.
+    pub fn turned(&self) -> bool {
+        unsafe { gx_latch(self.core.as_ptr(), 7) != 0 }
+    }
+
+    /// How far the stars have moved (0 to 65534), or None while they are off.
+    pub fn stars(&self) -> Option<i32> {
+        unsafe { (gx_latch(self.core.as_ptr(), 5) != 0).then(|| gx_star_origin(self.core.as_ptr())) }
     }
 
     /// Where the program went that the core lacks: always None, we hope.
