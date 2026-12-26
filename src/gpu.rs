@@ -241,6 +241,7 @@ uniform vec4 light_at[MAX_LIGHTS];     // place, radius
 uniform vec4 light_rgb[MAX_LIGHTS];
 uniform float opacity;
 uniform vec3 sun;
+uniform vec3 eye;
 in vec3 world;
 flat in vec3 normal;
 flat in vec4 paint;
@@ -257,7 +258,11 @@ void main() {
         float near = max(1.0 - dot(d, d) / (light_at[i].w * light_at[i].w), 0.0);
         thrown += light_rgb[i].rgb * near * near * (0.35 + 0.65 * max(dot(n, normalize(d)), 0.0));
     }
-    vec3 lit = paint.rgb * (light + thrown) + thrown * 0.10;
+    // A soft highlight, and a rim of light where the shape turns away.
+    vec3 to_eye = normalize(eye - world);
+    float gloss = pow(max(dot(n, normalize(normalize(sun) + to_eye)), 0.0), 28.0) * 0.30;
+    float rim = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0) * 0.22;
+    vec3 lit = paint.rgb * (light + thrown) + thrown * 0.10 + gloss + rim * mix(paint.rgb, vec3(0.5, 0.6, 1.0), 0.4);
     colour = vec4(mix(lit, paint.rgb * 1.08, paint.a), opacity);
 }";
 
@@ -677,12 +682,13 @@ void main() {
 
         /// Sets what is the same for everything solid.
         unsafe fn set_scene(&self, frame: &Frame) {
-            let Frame { camera, lights, sun, .. } = frame;
+            let Frame { camera, lights, sun, eye, .. } = frame;
             let gl = &self.gl;
             (gl.glUseProgram)(self.solid);
             let at = |name: &CStr| (gl.glGetUniformLocation)(self.solid, name.as_ptr());
             (gl.glUniformMatrix4fv)(at(c"camera"), 1, 1, camera.as_ptr().cast());
             (gl.glUniform3f)(at(c"sun"), sun[0], sun[1], sun[2]);
+            (gl.glUniform3f)(at(c"eye"), eye[0], eye[1], eye[2]);
             let lights = &lights[..lights.len().min(MAX_LIGHTS)];
             (gl.glUniform1i)(at(c"lights"), lights.len() as i32);
             if !lights.is_empty() {

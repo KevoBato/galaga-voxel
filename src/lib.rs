@@ -12,5 +12,6 @@ pub mod rom;
 pub mod scene;
 #[cfg(target_os = "linux")]
 mod sdl;
+pub mod sculpt;
 pub mod settings;
 pub mod voxel;

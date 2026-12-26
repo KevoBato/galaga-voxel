@@ -27,7 +27,8 @@ Batocera's `roms/mame`. For Batocera's Ports, see [`linux/batocera`](linux/batoc
 **New Game** in the menu also puts the coins in. Lives and difficulty change with the next game, because
 the arcade machine reads them when it is switched on. Settings and high scores are kept beside the program.
 
-The 3D views need a graphics card with OpenGL 3.3. Its models are made from your ROM's own pictures.
+The 3D views need a graphics card with OpenGL 3.3. The ships and enemies are detailed models of this project's own, in the colours of your ROM; the rest is made
+from its pictures. `--models FILE` saves a picture of every model from several sides.
 
 ## Building
 

@@ -5,6 +5,7 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 use crate::game::{Game, H, W};
+use crate::sculpt::{self, Kind};
 use crate::settings::View;
 use crate::voxel::{self, Form, Mesh};
 
@@ -53,6 +54,8 @@ pub struct Frame {
     pub solids: Vec<Solid>,
     /// The tractor beam: see-through and shining.
     pub beams: Vec<Solid>,
+    /// Where it is seen from.
+    pub eye: [f32; 3],
     /// Where the main light comes from.
     pub sun: [f32; 3],
     pub lights: Vec<Light>,
@@ -79,6 +82,8 @@ struct Sprite {
     turn: f32,
     /// How much it leans over sideways.
     lean: f32,
+    /// How far its wings are raised, from 0 to 1.
+    wings: f32,
     /// Grows from 0 to 1 as it comes in past the edge of the picture.
     size: f32,
 }
@@ -102,7 +107,7 @@ impl Sprite {
         let flip = if turn.is_some() { (false, false) } else { flip };
         let at = (x + w / 2.0, y + h / 2.0);
         let size = (shown / 10.0).min(1.0);
-        Some(Self { code, colour, tall, wide, flip, at, turn: turn.unwrap_or(0.0), lean: 0.0, size })
+        Some(Self { code, colour, tall, wide, flip, at, turn: turn.unwrap_or(0.0), lean: 0.0, wings: 0.0, size })
     }
 
     fn form(&self) -> Form {
@@ -111,6 +116,38 @@ impl Sprite {
             0x30..=0x3F | 0x6F => Form::Flat,
             _ => Form::Rounded,
         }
+    }
+
+    /// Its detailed model, if there is one.
+    fn kind(&self) -> Option<Kind> {
+        Kind::of(self.code).filter(|_| !self.tall && !self.wide)
+    }
+
+    fn look(&self) -> Look {
+        let pose = match self.kind() {
+            Some(kind) if kind.has_wings() => (self.wings * f32::from(sculpt::POSES - 1)).round() as u8,
+            _ => 0,
+        };
+        // The wings have a pose of their own, so both pictures share a model.
+        let code = if self.kind().is_some_and(Kind::has_wings) { self.code & !1 } else { self.code };
+        (code, self.colour, self.tall, self.wide, pose)
+    }
+
+    /// Moves the wings: with the arcade's two pictures while it waits in
+    /// line, by itself while it flies.
+    fn beat(&mut self, before: Option<&Self>, ticks: u32, slot: usize) {
+        if !self.kind().is_some_and(Kind::has_wings) {
+            return;
+        }
+        let resting = self.turn.abs() < 0.1 && self.code < 0x20;
+        let speed = if self.kind() == Some(Kind::Boss) { 0.16 } else { 0.42 };
+        let to = if resting {
+            f32::from(self.code & 1)
+        } else {
+            0.5 - 0.5 * (ticks as f32 * speed + slot as f32).cos()
+        };
+        let from = before.map_or(to, |b| b.wings);
+        self.wings = from + (to - from) * if resting { 0.16 } else { 0.5 };
     }
 
     /// The player's own ship, in its place and pointing ahead.
@@ -305,12 +342,15 @@ impl Camera {
     }
 }
 
-type Look = (u8, u8, bool, bool);
+/// Code, colour, tall, wide and how the wings are.
+type Look = (u8, u8, bool, bool, u8);
 
 pub struct Scene {
     now: [Option<Sprite>; SLOTS],
     before: [Option<Sprite>; SLOTS],
     models: HashMap<Look, Arc<Mesh>>,
+    /// The player's ship as seen from inside it.
+    cockpit: Option<Arc<Mesh>>,
     /// The tiles as last read (code and colour), and what was made of them.
     tiles: Vec<(u8, u8)>,
     text: Arc<Mesh>,
@@ -349,6 +389,7 @@ impl Scene {
             now: [None; SLOTS],
             before: [None; SLOTS],
             models: HashMap::new(),
+            cockpit: None,
             tiles: Vec::new(),
             text: empty(),
             beam: empty(),
@@ -389,8 +430,13 @@ impl Scene {
                     s.lean = old.lean + (lean.clamp(-0.7, 0.7) - old.lean) * 0.15;
                 }
             }
-            if let Some(s) = new {
-                self.models.entry((s.code, s.colour, s.tall, s.wide)).or_insert_with(|| Arc::new(make_model(game, &s)));
+            if let Some(s) = &mut new {
+                let before = self.before[slot].filter(|old| s.follows(old));
+                s.beat(before.as_ref(), self.ticks, slot);
+                if s.is_flying() && self.cockpit.is_none() {
+                    self.cockpit = Some(Arc::new(sculpted(game, Kind::Cockpit, s)));
+                }
+                self.models.entry(s.look()).or_insert_with(|| Arc::new(make_model(game, s)));
             }
             self.now[slot] = new;
         }
@@ -559,7 +605,8 @@ impl Scene {
             } else {
                 axes = stood(axes, either(STAND) * ride);
             }
-            solids.push(Solid { mesh: self.models[&(s.code, s.colour, s.tall, s.wide)].clone(), at, axes });
+            let mesh = self.cockpit.as_ref().filter(|_| hood > 0.5).unwrap_or_else(|| &self.models[&s.look()]);
+            solids.push(Solid { mesh: mesh.clone(), at, axes });
             let flicker = 1.0 + 0.12 * (self.ticks as f32 * 1.7 + slot as f32).sin();
             if s.is_shot() {
                 let rgb = if s.colour == 0x09 { [0.35, 0.65, 1.0] } else { [1.0, 0.4, 0.3] };
@@ -618,8 +665,8 @@ impl Scene {
         let sun = [-0.45, -0.5 + 1.1 * ride, 0.75];
         let radar_scale = (h as f32 * 0.36 / H as f32).min(w as f32 * 0.3 / W as f32);
         let radar = (radar && ride > 0.5).then(|| (self.picture.clone(), radar_scale));
-        let (camera, bars) = (camera.rows(), self.bars.clone());
-        Frame { size, camera, stars, solids, beams, sun, lights, glows, bars, bar_scale, radar }
+        let (eye, camera, bars) = (camera.eye, camera.rows(), self.bars.clone());
+        Frame { size, camera, eye, stars, solids, beams, sun, lights, glows, bars, bar_scale, radar }
     }
 }
 
@@ -638,7 +685,17 @@ fn stood(axes: [[f32; 3]; 3], by: f32) -> [[f32; 3]; 3] {
     axes.map(|[x, y, z]| [x, y * c + z * s, z * c - y * s])
 }
 
+/// A detailed model in the colours the arcade gives this sprite.
+fn sculpted(game: &Game, kind: Kind, s: &Sprite) -> Mesh {
+    let (code, places) = kind.colours_at();
+    let picture = game.sprite_picture(code, s.colour);
+    Mesh::new(sculpt::model(kind, places.map(|(x, y)| picture[y * 16 + x]), s.look().4))
+}
+
 fn make_model(game: &Game, s: &Sprite) -> Mesh {
+    if let Some(kind) = s.kind() {
+        return sculpted(game, kind, s);
+    }
     let (w, h) = (if s.wide { 32 } else { 16 }, if s.tall { 32 } else { 16 });
     let mut picture = vec![0; w * h];
     for (px, py) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().filter(|p| p.0 * 16 < w && p.1 * 16 < h) {
@@ -701,7 +758,7 @@ mod tests {
     fn the_ships_camera_smooths_jumps_but_not_steering() {
         let mut scene = Scene::new();
         let ship = |x: f32| Sprite {
-            code: 6, colour: 9, tall: false, wide: false, flip: (false, false), at: (x, SHIP_Y), turn: 0.0, lean: 0.0, size: 1.0,
+            code: 6, colour: 9, tall: false, wide: false, flip: (false, false), at: (x, SHIP_Y), turn: 0.0, lean: 0.0, wings: 0.0, size: 1.0,
         };
         scene.now[49] = Some(ship(112.0));
         for step in 0..40 {
