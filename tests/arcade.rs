@@ -63,8 +63,9 @@ fn fingerprint() {
     if let Ok(file) = std::env::var("SOUND_FILE") {
         std::fs::write(file, heard).unwrap();
     }
-    // What the same core built by GCC on Linux gives (core/fingerprint.c).
-    assert_eq!((memory, picture, sound), (0x121ba7b4d69f69e0, 0xe2c377ab5750d65f, 0x58d4c968fa6c87d7));
+    // Changed once, with the 06xx's read line (core/README.md): the same up to
+    // the first game over, which used to leave false credits.
+    assert_eq!((memory, picture, sound), (0x380078e61f04ccbf, 0x044dcaca38a7201b, 0xdb03dd3542202307));
     println!("memory {memory:016x} picture {picture:016x} sound {sound:016x} in {:?}", began.elapsed());
 }
 
@@ -142,4 +143,57 @@ fn the_menu_draws_over_the_game() {
         scaler.fit(game.picture(), 3840, 2160);
     }
     println!("4K scaling takes {:?} a picture", began.elapsed() / 50);
+}
+
+/// Buttons used to be read as credits after some game overs, by chance of timing.
+#[test]
+#[ignore = "needs roms/galaga.zip"]
+fn no_credits_appear_when_a_game_ends() {
+    let _alone = alone();
+    let mut game = Game::new(&roms(), 0, 0);
+    for round in 0..40 {
+        start(&mut game, 1);
+        let mut t = 0;
+        while game.playing() {
+            game.tick(if t % (7 + round) < 4 { FIRE } else { 0 });
+            t += 1;
+            assert!(t < 20_000, "round {round} never ended");
+        }
+        for _ in 0..30 {
+            game.tick(0);
+            assert_eq!((game.peek(0x99B5), game.peek(0x99B8)), (0, 0), "credits after round {round}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs roms/galaga.zip"]
+fn firing_on_after_a_game_does_not_start_another() {
+    use galaga_voxel::{mobile::{Input, Phone}, pad};
+    let _alone = alone();
+    let folder = std::env::temp_dir().join("galaga-voxel-test");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut phone = Phone::new(&roms(), &folder);
+    let mut step = |fire: bool| {
+        let mut input = Input::default();
+        input.pad.buttons = if fire { pad::A } else { 0 };
+        phone.update(&input, 1.0 / 60.0, (828, 1792));
+        (phone.playing(), phone.game().peek(0x99B8))
+    };
+    for _ in 0..3 {
+        step(true);
+        assert!((0..600).any(|_| step(false).0), "fire did not start a game");
+        let mut t = 0;
+        while step(t % 9 < 4).0 {
+            t += 1;
+            assert!(t < 20_000);
+        }
+        // Still firing for a second, then letting go.
+        for t in 0..60 {
+            assert_eq!(step(t % 9 < 4), (false, 0));
+        }
+        for _ in 0..120 {
+            assert_eq!(step(false), (false, 0));
+        }
+    }
 }

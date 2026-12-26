@@ -62,6 +62,7 @@ typedef struct Sim {
     uint8_t ctrl;            /* its control register ($7100) */
     uint8_t latch51, latch54; /* the bytes on the chips' inputs */
     int select;              /* the select lines are high */
+    uint8_t rw;              /* the read line to the chips: ctrl's bit 4 as of the last rise */
     int first_tick;          /* the next rise is the first */
     int64_t tick_edge;       /* the next tick, as an edge of the 48 kHz clock */
     int64_t half_edges;      /* half the period, in edges */

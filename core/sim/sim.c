@@ -124,6 +124,9 @@ static void tick06(Sim *s)
 {
     s->tick_edge += s->half_edges;
     if (!s->select) {
+        /* only here, as in MAME: a transfer's end leaves the line as it was,
+           for a 51xx that has yet to look at the last byte */
+        s->rw = (uint8_t)(s->ctrl & 0x10);
         select_lines(s, 1);
         if (!(s->ctrl & 0x10) || !s->first_tick) s->cpu[SIM_MAIN].nmi = 1;
         s->first_tick = 0;
@@ -223,7 +226,7 @@ static void m54_o(void *ctx, uint8_t v)
 static uint8_t m51_k(void *ctx)
 {
     Sim *s = ctx;
-    return (uint8_t)((s->ctrl & 0x10 ? 8 : 0) | (s->latch51 & 7));
+    return (uint8_t)((s->rw ? 8 : 0) | (s->latch51 & 7));
 }
 
 static uint8_t m51_r(void *ctx, int port)

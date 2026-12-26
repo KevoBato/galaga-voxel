@@ -28,6 +28,9 @@ pub struct Input {
 
 /// Ticks a changed score table must rest before it is saved.
 const SCORES_REST: u32 = 120;
+/// Seconds after a game before the fire button starts another, so that
+/// shots still being fired don't.
+const FIRE_REST: f32 = 1.5;
 
 pub struct Phone {
     game: Game,
@@ -46,6 +49,8 @@ pub struct Phone {
     presses: Presses,
     starter: Option<Starter>,
     pad: PadState,
+    /// Seconds since a game was last on.
+    since_game: f32,
     /// Buttons that closed the menu must be let go before they reach the game.
     wait_for_release: bool,
     size: (usize, usize),
@@ -83,6 +88,7 @@ impl Phone {
             presses: Presses::default(),
             starter: None,
             pad: PadState::default(),
+            since_game: FIRE_REST,
             wait_for_release: false,
             size: (0, 0),
             margin: 0,
@@ -93,6 +99,10 @@ impl Phone {
 
     pub fn audio(&self) -> &Audio {
         &self.audio
+    }
+
+    pub fn game(&self) -> &Game {
+        &self.game
     }
 
     pub fn playing(&self) -> bool {
@@ -141,9 +151,11 @@ impl Phone {
         ];
         let held = held.into_iter().filter(|k| k.0).map(|k| k.1).sum();
         let mut pressed = self.presses.of(held, dt);
+        self.since_game = if playing { 0.0 } else { self.since_game + dt };
+        let starts = if self.since_game < FIRE_REST { pad::START } else { pad::START | pad::A };
         if pressed_now(pad::START) && (was_open || playing) {
             pressed |= menu::TOGGLE;
-        } else if !was_open && !playing && self.starter.is_none() && pressed_now(pad::START | pad::A) {
+        } else if !was_open && !playing && self.starter.is_none() && pressed_now(starts) {
             // On the title the fire button starts a game too.
             self.starter = Some(Starter::new(1));
             self.wait_for_release = true;
