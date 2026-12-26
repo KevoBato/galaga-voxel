@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
-use crate::native::{self, BOSSES};
+use crate::native::{self, BOSSES, ENEMIES};
 use crate::game::{Game, H, W};
 use crate::sculpt::{self, Kind};
 use crate::settings::View;
@@ -251,8 +251,25 @@ const HOOD_SIZE: f32 = 0.5;
 /// In the ship's views the field curves up ahead, so far rows show over near
 /// ones: a distance's square times this. First person, then third.
 const CURVE: [f32; 2] = [0.0034, 0.0019];
+/// The row of the bosses. Where there is more to see above, the field curves
+/// up more, to bring them as near the top.
+const FAR_ROW: f32 = 40.0;
+/// And enemies are this much bigger, as their rows are farther apart.
+const GROW: [f32; 2] = [0.3, 0.6];
 /// And enemies stand up from the field this much, to be seen from the front.
 const STAND: [f32; 2] = [1.2, 0.9];
+
+/// The slopes seen in third person and in first.
+const BEHIND: (f32, f32) = (-0.78, 0.36);
+const INSIDE: (f32, f32) = (-0.36, 0.98);
+
+/// The curve that shows the bosses as far up a view that sees `more` times as
+/// much, from slope `low` up, as this one does in a wide window.
+fn curve_for(curve: f32, eye: [f32; 3], low: f32, more: f32) -> f32 {
+    let (far, rise) = (eye[1] - FAR_ROW, (NOSE_Y - FAR_ROW).powi(2));
+    let slope = (curve * rise - eye[2]) / far;
+    ((low + (slope - low) * more) * far + eye[2]) / rise
+}
 
 const NEAR: f32 = 20.0;
 const FAR: f32 = 4000.0;
@@ -331,13 +348,16 @@ impl Camera {
     }
 
     /// A camera level with the field at `eye`, seeing slopes from `low` to
-    /// `high` above its own height.
-    fn level(eye: [f32; 3], (low, high): (f32, f32), aspect: f32) -> Self {
+    /// `high` above its own height. `edges` are the parts of the height taken
+    /// at the top and bottom. Also gives how many times more it sees upward,
+    /// in a tall window.
+    fn level(eye: [f32; 3], (low, high): (f32, f32), aspect: f32, edges: [f32; 2]) -> (Self, f32) {
+        let room = 2.0 * (1.0 - edges[0] - edges[1]).max(0.1);
         // Tall windows see more above, not less to the sides.
-        let half = ((high - low) / 2.0).max(0.58 / aspect);
-        let middle = low + half;
-        let zoom = 1.0 / half;
-        Self { eye, tilt: PI / 2.0, zoom: [zoom / aspect, zoom], shift: [0.0, -middle * zoom], near: 3.0 }
+        let zoom = (room / (high - low)).min(aspect / 0.58);
+        let shift = 2.0 * edges[1] - 1.0 - low * zoom;
+        let cam = Self { eye, tilt: PI / 2.0, zoom: [zoom / aspect, zoom], shift: [0.0, shift], near: 3.0 };
+        (cam, room / zoom / (high - low))
     }
 
     /// Part of the way from this camera to another.
@@ -372,7 +392,7 @@ impl Camera {
 }
 
 /// What a camera was fitted to: the window, the room left at its top and
-/// bottom, and whether for the remaster.
+/// bottom, and whether with a taller field.
 type Fit = ((usize, usize), [usize; 2], bool);
 
 /// Code, colour, tall, wide and how the wings are.
@@ -390,12 +410,14 @@ pub struct Scene {
     beam: Arc<Mesh>,
     /// The rows the beam is on.
     beam_rows: (f32, f32),
-    /// For the remaster: whether it is on, and the field as last fitted.
-    remaster: bool,
+    /// Whether the view uses the whole window, and the field as last fitted.
+    whole: bool,
     tall: Tall,
     /// How tightly each captured ship keeps to its boss, from 0 to 1.
     ties: [f32; 4],
-    /// Pixels to leave free at the top and bottom of the remaster.
+    /// The field the writing was placed on.
+    written: Tall,
+    /// Pixels to leave free at the top and bottom of such a view.
     pub room: [usize; 2],
     bars: Arc<Vec<u32>>,
     stars: Vec<Star>,
@@ -436,8 +458,9 @@ impl Scene {
             text: empty(),
             beam: empty(),
             beam_rows: (0.0, 0.0),
-            remaster: false,
+            whole: false,
             tall: Tall::default(),
+            written: Tall::default(),
             ties: [0.0; 4],
             room: [0; 2],
             bars: Arc::new(vec![0; W * BAR * 2]),
@@ -458,7 +481,7 @@ impl Scene {
 
     /// Looks at the machine; call after each of its ticks.
     pub fn tick(&mut self, game: &mut Game, view: View) {
-        self.remaster = view == View::Remaster;
+        self.whole = view.is_whole();
         if view.rides() {
             self.picture = Arc::new(game.picture().to_vec());
         }
@@ -558,9 +581,12 @@ impl Scene {
 
     fn read_tiles(&mut self, game: &Game) {
         let tiles: Vec<(u8, u8)> = (0..36 * 28).map(|i| game.cell(i % 28, i / 28)).collect();
-        if tiles == self.tiles {
+        // Between games all views are from above.
+        let tall = if self.ride.1 < 0.5 { self.tall } else { Tall::default() };
+        if tiles == self.tiles && tall == self.written {
             return;
         }
+        self.written = tall;
         let (mut text, mut beam) = (Vec::new(), Vec::new());
         let mut bars = vec![0; W * BAR * 2];
         let (mut first, mut last) = (H, 0);
@@ -572,7 +598,7 @@ impl Scene {
                     (first, last) = (first.min(y), last.max(y + 8));
                     voxel::add(&mut beam, &picture, (8, 8), [x as f32, y as f32, 0.0], Form::Flat);
                 } else {
-                    let row = (self.tall.row(y as f32 + 4.0) - 4.0).round();
+                    let row = (tall.row(y as f32 + 4.0) - 4.0).round();
                     voxel::add(&mut text, &picture, (8, 8), [x as f32, row, 0.0], Form::Flat);
                 }
             } else {
@@ -592,29 +618,24 @@ impl Scene {
     pub fn frame(&mut self, alpha: f32, size: (usize, usize), radar: bool) -> Frame {
         let (w, h) = size;
         let bar_scale = (h / H).min(w / W).max(1);
-        let room = if self.remaster { self.room } else { [0; 2] };
-        let fit = (size, room, self.remaster);
+        let room = if self.whole { self.room } else { [0; 2] };
+        let fit = (size, room, self.whole);
         if self.camera.as_ref().is_none_or(|c| c.0 != fit) {
             let bar = BAR * bar_scale;
-            let (camera, tall) = if self.remaster {
+            let (camera, tall) = if self.whole {
                 Camera::fit_tall(size, room.map(|r| r + bar))
             } else {
                 (Camera::fit(size, bar), Tall::default())
             };
             self.camera = Some((fit, camera));
-            if self.tall != tall {
-                self.tall = tall;
-                // The writing must be placed again.
-                self.tiles.clear();
-            }
+            self.tall = tall;
         }
-        let tall = self.tall;
         let mut camera = self.camera.as_ref().expect("just set").1;
         let between = |a: f32, b: f32| a + (b - a) * alpha;
         // Moves aside but keeps looking at the middle of the field.
         let sway = between(self.sway.0, self.sway.1);
         camera.eye[0] += sway;
-        let middle = camera.project([W as f32 / 2.0, (tall.row(BAR as f32) + (H - BAR) as f32) / 2.0, 0.0])[0];
+        let middle = camera.project([W as f32 / 2.0, (self.tall.row(BAR as f32) + (H - BAR) as f32) / 2.0, 0.0])[0];
         camera.shift[0] = -middle;
 
         let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
@@ -622,14 +643,22 @@ impl Scene {
         let first = smooth(between(self.first.0, self.first.1));
         let either = |pair: [f32; 2]| pair[1] + (pair[0] - pair[1]) * first;
         let follow = between(self.follow.0, self.follow.1);
+        // The ship's views have the arcade's field.
+        let tall = Tall(self.tall.0 * (1.0 - ride));
+        let mut curves = CURVE;
+        let mut grown = [1.0; 2];
         if ride > 0.0 {
             let aspect = w as f32 / h as f32;
             let behind = W as f32 / 2.0 + (follow - W as f32 / 2.0) * 0.9;
-            let third = Camera::level([behind, SHIP_Y + 88.0, 52.0], (-0.78, 0.36), aspect);
-            let inside = Camera::level([follow, SHIP_Y + 2.0, 6.0], (-0.36, 0.98), aspect);
+            let edges = room.map(|r| r as f32 / h as f32);
+            let (third, more_behind) = Camera::level([behind, SHIP_Y + 88.0, 52.0], BEHIND, aspect, edges);
+            let (inside, more_inside) = Camera::level([follow, SHIP_Y + 2.0, 6.0], INSIDE, aspect, edges);
+            grown = [1.0 + GROW[0] * (more_inside - 1.0).min(1.0), 1.0 + GROW[1] * (more_behind - 1.0).min(1.0)];
+            curves = [curve_for(CURVE[0], inside.eye, INSIDE.0, more_inside), curve_for(CURVE[1], third.eye, BEHIND.0, more_behind)];
             camera = camera.toward(&third.toward(&inside, first), ride);
         }
-        let curve = either(CURVE) * ride;
+        let curve = either(curves) * ride;
+        let grown = 1.0 + (either(grown) - 1.0) * ride;
         // How high the field is, and how steep.
         let lift = |y: f32| curve * (NOSE_Y - y).max(0.0).powi(2);
         let steep = |y: f32| (2.0 * curve * (NOSE_Y - y).max(0.0)).atan();
@@ -671,7 +700,10 @@ impl Scene {
             at[2] += lift(at[1]);
             let hood = if s.is_flying() { ride * first } else { 0.0 };
             let lean = between(old.lean, s.lean) * (1.0 - 0.6 * hood);
-            let size = between(old.size, s.size) * (1.0 - (1.0 - HOOD_SIZE) * hood);
+            let mut size = between(old.size, s.size) * (1.0 - (1.0 - HOOD_SIZE) * hood);
+            if ENEMIES.contains(&slot) {
+                size *= grown;
+            }
             let mut axes = axes(turn, lean, s.flip, size);
             if s.is_flying() {
                 at = std::array::from_fn(|k| at[k] + HOOD[k] * hood);
@@ -734,11 +766,16 @@ impl Scene {
             stars.push(Spot { x, y, half, rgba: [star.rgb[0], star.rgb[1], star.rgb[2], light] });
         }
         // Seen from the side the beam needs some height.
-        let layers = if ride > 0.0 { vec![-6.0, 0.0, 6.0] } else { vec![-4.0] };
+        let layers = if ride > 0.0 { [-6.0, 0.0, 6.0].map(|z| z * (1.0 - 0.6 * first)).to_vec() } else { vec![-4.0] };
         let (top, bottom) = self.beam_rows;
         let longer = if bottom > top { (tall.row(bottom) - tall.row(top)) / (bottom - top) } else { 1.0 };
-        let (down, long) = (tall.row(top) - top * longer, [IDENTITY[0], [0.0, longer, 0.0], IDENTITY[2]]);
-        let beams = layers.into_iter().map(|z| Solid { mesh: self.beam.clone(), at: [0.0, down, z], axes: long }).collect();
+        // It leans as the field curves, from the boss to the ship. In first
+        // person it comes in below the eye, not over it.
+        let low = 14.0 * ride * first * ((bottom - top) / 80.0).clamp(0.0, 1.0);
+        let rise = if bottom > top { (lift(bottom) - low - lift(top)) / (bottom - top) } else { 0.0 };
+        let (down, up) = (tall.row(top) - top * longer, lift(top) - top * rise);
+        let long = [IDENTITY[0], [0.0, longer, rise], IDENTITY[2]];
+        let beams = layers.into_iter().map(|z| Solid { mesh: self.beam.clone(), at: [0.0, down, up + z], axes: long }).collect();
         // From behind the enemies, or from behind the camera.
         let sun = [-0.45, -0.5 + 1.1 * ride, 0.75];
         let radar_scale = (h as f32 * 0.36 / H as f32).min(w as f32 * 0.25 / W as f32);
@@ -824,12 +861,25 @@ mod tests {
 
     #[test]
     fn dead_ahead_is_the_middle_of_first_person() {
-        let cam = Camera::level([60.0, SHIP_Y, 6.0], (-0.36, 0.98), 16.0 / 9.0);
+        let cam = Camera::level([60.0, SHIP_Y, 6.0], INSIDE, 16.0 / 9.0, [0.0; 2]).0;
         let [near, far] = [240.0, 30.0].map(|y| cam.project([60.0, y, 0.0]));
         assert!(near[0].abs() < 1e-5 && far[0].abs() < 1e-5);
         assert!(cam.project([80.0, 100.0, 0.0])[0] > 0.0, "right is right");
         // What is far shows higher than what is near.
         assert!(near[1] < far[1]);
+    }
+
+    #[test]
+    fn upright_ship_views_fill_the_height() {
+        // An iPhone 11, with its camera and the controls.
+        for (curve, eye, seen) in [(CURVE[0], [112.0, SHIP_Y + 2.0, 6.0], INSIDE), (CURVE[1], [112.0, SHIP_Y + 88.0, 52.0], BEHIND)] {
+            let wide = Camera::level(eye, seen, 16.0 / 9.0, [0.0; 2]);
+            assert!((wide.1 - 1.0).abs() < 1e-5 && (curve_for(curve, eye, seen.0, wide.1) - curve).abs() < 1e-6);
+            let (cam, more) = Camera::level(eye, seen, 828.0 / 1792.0, [0.054, 0.132]);
+            let z = curve_for(curve, eye, seen.0, more) * (NOSE_Y - FAR_ROW).powi(2);
+            let up = cam.project([112.0, FAR_ROW, z])[1];
+            assert!((0.3..0.75).contains(&up), "bosses at {up}");
+        }
     }
 
     #[test]

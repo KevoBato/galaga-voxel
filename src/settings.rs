@@ -31,6 +31,11 @@ impl View {
         matches!(self, Self::First | Self::Third)
     }
 
+    /// Uses the whole of an upright screen, behind a phone's controls too.
+    pub fn is_whole(self) -> bool {
+        self == Self::Remaster || self.rides()
+    }
+
     fn place(self) -> usize {
         VIEWS.iter().position(|v| v.1 == self).unwrap_or(0)
     }

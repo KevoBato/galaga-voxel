@@ -670,7 +670,7 @@ void main() {
                 }
                 self.draw_shapes(&bars, self.pictures[1]);
                 if let Some((picture, k)) = &frame.radar {
-                    self.draw_radar(picture, *k, ((w - frame.margin.min(w)) as f32, tall));
+                    self.draw_radar(picture, *k, ((w - frame.margin.min(w)) as f32, above + tall));
                 }
             }
             self.tidy();

@@ -22,7 +22,7 @@ starfield, fly in first or third person, or play it the original way. Bring your
 
 - **Four views:** classic, voxel, first person and third person, with detailed voxel ships and enemies
 - **Controllers** on Windows, Linux and iPhone, and touch controls on iPhone
-- **Remaster view:** on a tall screen, such as a phone held upright, the enemies are higher up and the field is longer
+- **Remaster view:** on a tall screen, such as a phone held upright, the enemies are higher up and the field is longer; first and third person fill it too
 - **In-game menu** for the view, volume, lives, difficulty and more
 
 The game is written in Rust and runs without an emulator. It is checked tick by tick against the arcade's program, using

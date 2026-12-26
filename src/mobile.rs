@@ -24,7 +24,7 @@ pub struct Input {
     pub tap: Option<(i32, i32)>,
     /// Pixels at the right to keep the radar out of.
     pub margin: usize,
-    /// Pixels at the top and bottom to leave free in the remaster.
+    /// Pixels at the top and bottom to leave free when `tall`.
     pub room: [usize; 2],
 }
 
@@ -113,7 +113,7 @@ impl Phone {
 
     /// Whether the view wants the whole of an upright screen.
     pub fn tall(&self) -> bool {
-        self.settings.view == View::Remaster
+        self.settings.view.is_whole()
     }
 
     pub fn menu_open(&self) -> bool {
