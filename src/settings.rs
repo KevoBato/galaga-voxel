@@ -14,14 +14,16 @@ pub enum View {
     Classic,
     /// Solid models in space, seen from above.
     Voxel,
+    /// The same with a taller field, where the screen has room for one.
+    Remaster,
     /// From the ship itself.
     First,
     /// From behind the ship.
     Third,
 }
 
-pub const VIEWS: [(&str, View); 4] =
-    [("CLASSIC", View::Classic), ("VOXEL", View::Voxel), ("FIRST PERSON", View::First), ("THIRD PERSON", View::Third)];
+pub const VIEWS: [(&str, View); 5] =
+    [("CLASSIC", View::Classic), ("VOXEL", View::Voxel), ("REMASTER", View::Remaster), ("FIRST PERSON", View::First), ("THIRD PERSON", View::Third)];
 
 impl View {
     /// Goes along with the ship.

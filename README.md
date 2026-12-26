@@ -22,6 +22,7 @@ starfield, fly in first or third person, or play it the original way. Bring your
 
 - **Four views:** classic, voxel, first person and third person, with detailed voxel ships and enemies
 - **Controllers** on Windows, Linux and iPhone, and touch controls on iPhone
+- **Remaster view:** on a tall screen, such as a phone held upright, the enemies are higher up and the field is longer
 - **In-game menu** for the view, volume, lives, difficulty and more
 
 The game is written in Rust and runs without an emulator. It is checked tick by tick against the arcade's program, using
@@ -52,7 +53,7 @@ for you.
 | Start | **`1`** or **`2`** players, after a coin | Start, which puts the coin in for you |
 | Insert a coin | **`5`** or **`C`** | |
 | Menu, which pauses the game | **`Esc`** | Back, or Start in a game |
-| Change the view | **`F1`** classic, **`F3`** voxel, **`F4`** first person, **`F6`** third person | LB / RB |
+| Change the view | **`F1`** classic, **`F3`** voxel, **`F4`** first person, **`F6`** third person, **`F7`** remaster | LB / RB |
 | Radar, in first and third person | **`M`** | Y |
 | Full screen | **`F11`** | |
 
@@ -66,7 +67,7 @@ Settings and high scores are kept beside the program, or on Linux in `~/.local/s
 
 | Option | Effect |
 | :--- | :--- |
-| `--voxel`, `--first`, `--third` | Start in that view |
+| `--voxel`, `--remaster`, `--first`, `--third` | Start in that view |
 | `--fullscreen` | Start in full screen |
 | `--models FILE` | Save a picture of every model from several sides |
 

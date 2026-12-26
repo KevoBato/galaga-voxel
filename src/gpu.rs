@@ -663,7 +663,8 @@ void main() {
                 let (wide, tall) = (W as f32 * k, rows as f32 / 2.0 * k);
                 let left = ((w as f32 - wide) / 2.0).floor();
                 let mut bars = Shapes::default();
-                for (top, row) in [(0.0, 0.0), (h as f32 - tall, rows as f32 / 2.0)] {
+                let [above, below] = frame.room.map(|r| r as f32);
+                for (top, row) in [(above, 0.0), (h as f32 - tall - below, rows as f32 / 2.0)] {
                     let uv = [0.0, row, W as f32, row + rows as f32 / 2.0];
                     bars.rect([left, top, left + wide, top + tall], uv, [0.0; 4], [0.0; 4], LETTERS);
                 }

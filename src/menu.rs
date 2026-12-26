@@ -76,7 +76,7 @@ const NOTES: [&str; 7] = [
     "FIRE   SPACE, A, X OR TRIGGER",
     "COIN   5",
     "START  1 OR 2, OR START",
-    "VIEW   F1, F3, F4, F6 OR LB, RB",
+    "VIEW   F1 F3 F4 F6 F7 OR LB, RB",
     "RADAR  M OR Y    FULL SCREEN F11",
     "LIVES CHANGE WITH THE NEXT GAME",
 ];
@@ -354,7 +354,7 @@ mod tests {
         m.tap(at(3, 16), size, &mut s, true);
         assert_eq!(s.view, View::Classic);
         // The same place goes on the same way, whatever the value's length.
-        for view in [View::Third, View::First, View::Voxel, View::Classic] {
+        for view in [View::Third, View::First, View::Remaster, View::Voxel, View::Classic] {
             m.tap(at(3, 18), size, &mut s, true);
             assert_eq!(s.view, view);
         }

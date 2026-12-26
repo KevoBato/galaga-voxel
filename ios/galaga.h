@@ -22,9 +22,10 @@ typedef struct {
     uint32_t tapped;
     int32_t tap[2];  // screen pixels
     uint32_t margin;  // pixels at the right to keep the radar out of
+    uint32_t room[2];  // pixels at the top and bottom to leave free when tall
 } GvInput;
 
-enum { GV_PLAYING = 1, GV_MENU_OPEN = 2 };
+enum { GV_PLAYING = 1, GV_MENU_OPEN = 2, GV_TALL = 4 };
 
 GvApp *gv_open(const char *folder, char *error, size_t size);
 bool gv_install_zip(const char *zip, const char *folder, char *error, size_t size);

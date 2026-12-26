@@ -19,6 +19,7 @@ static NSString *documents(void) {
 @interface ControlsView : UIView
 @property(nonatomic) CGRect picture;  // where the game is drawn
 @property(nonatomic) BOOL menuOpen, playing, padInUse;
+@property(nonatomic) BOOL tall;  // the picture is behind the controls
 @property(nonatomic) CGPoint stick;  // -1 to 1, up positive
 @property(nonatomic) uint32_t held;
 @property(nonatomic) uint32_t pressed;  // since the last frame
@@ -47,8 +48,23 @@ static const CGFloat kReach = 32;
 
 - (BOOL)upright { return self.bounds.size.height > self.bounds.size.width; }
 
+/// Upright with the taller picture, the controls keep to the very bottom.
+- (BOOL)low { return self.tall && self.upright; }
+
+- (CGFloat)radius { return self.low ? 44 : kRadius; }
+
+/// How much of the bottom the controls need.
+- (CGFloat)depth {
+    CGFloat edge = MAX(self.safeAreaInsets.bottom - 14, 8);
+    return self.padInUse ? edge : edge + 2 * self.radius + 10;
+}
+
 - (CGPoint)restingStick {
     UIEdgeInsets safe = self.safeAreaInsets;
+    if (self.low) {
+        CGFloat edge = MAX(safe.bottom - 14, 8);
+        return CGPointMake(MAX(safe.left, 12) + self.radius + 18, self.bounds.size.height - edge - self.radius);
+    }
     CGFloat y = self.bounds.size.height - MAX(safe.bottom, 12) - kRadius - 18;
     return CGPointMake(MAX(safe.left, 12) + kRadius + 18, y);
 }
@@ -59,6 +75,10 @@ static const CGFloat kReach = 32;
 }
 
 - (CGRect)button:(int)i {
+    if (self.low) {
+        // One above the other, between the stick and the fire button.
+        return CGRectMake(self.bounds.size.width / 2 - 34, self.restingStick.y - 38 + i * 42, 68, 34);
+    }
     CGFloat x = MAX(self.safeAreaInsets.left, 12), y = self.upright ? CGRectGetMaxY(self.picture) + 10 : 30;
     return CGRectMake(x + i * 76, y, 68, 34);
 }
@@ -68,6 +88,7 @@ static const CGFloat kReach = 32;
     _menuOpen = on;
     [self releaseAll];
 }
+- (void)setTall:(BOOL)on { if (on != _tall) { _tall = on; [self setNeedsDisplay]; } }
 - (void)setPlaying:(BOOL)on { if (on != _playing) { _playing = on; [self setNeedsDisplay]; } }
 - (void)setPadInUse:(BOOL)on { if (on != _padInUse) { _padInUse = on; [self setNeedsDisplay]; } }
 
@@ -161,10 +182,10 @@ static const CGFloat kReach = 32;
         [self label:names[i] at:CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)) size:14];
     }
     CGPoint c = _stickTouch ? _stickAt : self.restingStick;
-    [self circle:c radius:kRadius fill:0.08];
+    [self circle:c radius:self.radius fill:0.08];
     CGPoint knob = CGPointMake(c.x + _stick.x * kReach, c.y);
     [self circle:knob radius:22 fill:_stickTouch ? 0.4 : 0.2];
-    [self circle:self.fire radius:kRadius fill:_fireTouch ? 0.4 : 0.15];
+    [self circle:self.fire radius:self.radius fill:_fireTouch ? 0.4 : 0.15];
     [self label:self.playing ? @"FIRE" : @"START" at:self.fire size:18];
 }
 @end
@@ -274,12 +295,13 @@ static const CGFloat kReach = 32;
     }
 }
 
-// Upright, the picture sits above the controls; sideways it fills the screen.
+// Upright, the picture sits above the controls; sideways, and in the remaster,
+// it fills the screen.
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGSize s = self.view.bounds.size;
     CGRect r = self.view.bounds;
-    if (s.height > s.width) {
+    if (s.height > s.width && !_controls.tall) {
         CGFloat h = MIN(s.width * 288 / 224, s.height * 0.68);
         r = CGRectMake(0, self.view.safeAreaInsets.top, s.width, floor(h));
     }
@@ -373,6 +395,10 @@ static const CGFloat kReach = 32;
     if (self.view.bounds.size.width > self.view.bounds.size.height) {
         input.margin = (uint32_t)(self.view.safeAreaInsets.right * scale);
     }
+    if (_controls.low) {
+        input.room[0] = (uint32_t)(self.view.safeAreaInsets.top * scale);
+        input.room[1] = (uint32_t)(_controls.depth * scale);
+    }
     int32_t state = gv_frame(_app, &input, _dt, w, h, error, sizeof error);
     if (state < 0) {
         _link.paused = YES;
@@ -383,6 +409,11 @@ static const CGFloat kReach = 32;
     }
     _controls.playing = (state & GV_PLAYING) != 0;
     _controls.menuOpen = (state & GV_MENU_OPEN) != 0;
+    BOOL tall = (state & GV_TALL) != 0;
+    if (tall != _controls.tall) {
+        _controls.tall = tall;
+        [self.view setNeedsLayout];
+    }
 }
 
 // -------------------------------------------------------------------- sound

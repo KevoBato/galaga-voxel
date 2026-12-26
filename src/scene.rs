@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
-use crate::native;
+use crate::native::{self, BOSSES};
 use crate::game::{Game, H, W};
 use crate::sculpt::{self, Kind};
 use crate::settings::View;
+use crate::tall::{self, Tall};
 use crate::voxel::{self, Form, Mesh};
 
 const SLOTS: usize = 64;
@@ -69,6 +70,8 @@ pub struct Frame {
     pub radar: Option<(Arc<Vec<u32>>, f32)>,
     /// Pixels at the right to keep it out of, for a phone's camera.
     pub margin: usize,
+    /// Pixels above the score, and below the ships.
+    pub room: [usize; 2],
 }
 
 /// One of the machine's 64 sprites, as it is shown.
@@ -255,13 +258,16 @@ const NEAR: f32 = 20.0;
 const FAR: f32 = 4000.0;
 /// Tall windows are looked into more squarely, to fill them.
 const TILTS: [f32; 7] = [0.82, 0.72, 0.62, 0.52, 0.42, 0.32, 0.22];
+/// The remaster's: any more would narrow the top.
+const TALL_TILT: f32 = 0.18;
 /// Half the height of the view, as a slope.
 const SPREAD: f32 = 0.42;
 
 impl Camera {
-    fn at_distance(far: f32, tilt: f32, aspect: f32) -> Self {
+    /// Looking at this row.
+    fn at_distance(far: f32, tilt: f32, aspect: f32, row: f32) -> Self {
         let (s, c) = tilt.sin_cos();
-        let target = [W as f32 / 2.0, H as f32 / 2.0];
+        let target = [W as f32 / 2.0, row];
         Self {
             eye: [target[0], target[1] + far * s, far * c],
             tilt,
@@ -272,12 +278,36 @@ impl Camera {
     }
 
     /// The nearest camera that keeps the whole field between the bars.
-    fn fit((w, h): (usize, usize), bar: usize) -> Self {
+    fn fit(size: (usize, usize), bar: usize) -> Self {
+        let near = |tilt: f32| Self::nearest(size, [bar; 2], tilt, Tall::default());
+        let fills = |tilt: &f32| near(*tilt).1 > 0.9;
+        near(TILTS.into_iter().find(fills).unwrap_or(TILTS[TILTS.len() - 1])).0
+    }
+
+    /// The tallest field that is still as wide as the window, and its camera.
+    /// `edges` are the pixels taken at the top and bottom.
+    fn fit_tall(size: (usize, usize), edges: [usize; 2]) -> (Self, Tall) {
+        let near = |extra: f32| Self::nearest(size, edges, TALL_TILT, Tall(extra));
+        if near(0.0).1 > 0.97 {
+            return (Self::fit(size, edges[0].max(edges[1])), Tall::default());
+        }
+        let (mut fits, mut over) = (0.0, tall::MOST);
+        for _ in 0..20 {
+            let middle = (fits + over) / 2.0;
+            if near(middle).1 < 0.995 { fits = middle } else { over = middle }
+        }
+        (near(fits).0, Tall(fits))
+    }
+
+    /// The nearest camera that keeps this field between the edges, and how
+    /// much of the height it fills.
+    fn nearest((w, h): (usize, usize), edges: [usize; 2], tilt: f32, tall: Tall) -> (Self, f32) {
         let aspect = w as f32 / h as f32;
-        let (top, bottom) = (BAR as f32, (H - BAR) as f32);
+        let (top, bottom) = (tall.row(BAR as f32), (H - BAR) as f32);
         let corners = [(0.0, top), (W as f32, top), (0.0, bottom), (W as f32, bottom)];
         // The room there is, from -1 to 1.
-        let room = [0.96, 1.0 - 2.0 * bar as f32 / h as f32 - 0.02];
+        let [above, below] = edges.map(|e| 2.0 * e as f32 / h as f32);
+        let room = [0.96, (1.0 - (above + below) / 2.0 - 0.02).max(0.05)];
         let measure = |cam: &Self| {
             let (mut wide, mut low, mut high) = (0.0f32, f32::INFINITY, f32::NEG_INFINITY);
             for (x, y) in corners {
@@ -287,20 +317,17 @@ impl Camera {
             }
             (wide, low, high)
         };
-        let nearest = |tilt: f32| {
-            let (mut near, mut far) = (200.0, 6000.0);
-            for _ in 0..30 {
-                let middle = (near + far) / 2.0;
-                let (wide, low, high) = measure(&Self::at_distance(middle, tilt, aspect));
-                if wide <= room[0] && (high - low) / 2.0 <= room[1] { far = middle } else { near = middle }
-            }
-            let mut cam = Self::at_distance(far, tilt, aspect);
-            let (_, low, high) = measure(&cam);
-            cam.shift[1] = -(low + high) / 2.0;
-            (cam, (high - low) / 2.0)
-        };
-        let fills = |tilt: &f32| nearest(*tilt).1 > room[1] * 0.9;
-        nearest(TILTS.into_iter().find(fills).unwrap_or(TILTS[TILTS.len() - 1])).0
+        let row = (top + bottom) / 2.0;
+        let (mut near, mut far) = (200.0, 6000.0);
+        for _ in 0..30 {
+            let middle = (near + far) / 2.0;
+            let (wide, low, high) = measure(&Self::at_distance(middle, tilt, aspect, row));
+            if wide <= room[0] && (high - low) / 2.0 <= room[1] { far = middle } else { near = middle }
+        }
+        let mut cam = Self::at_distance(far, tilt, aspect, row);
+        let (_, low, high) = measure(&cam);
+        cam.shift[1] = (below - above) / 2.0 - (low + high) / 2.0;
+        (cam, (high - low) / 2.0 / room[1])
     }
 
     /// A camera level with the field at `eye`, seeing slopes from `low` to
@@ -344,6 +371,10 @@ impl Camera {
     }
 }
 
+/// What a camera was fitted to: the window, the room left at its top and
+/// bottom, and whether for the remaster.
+type Fit = ((usize, usize), [usize; 2], bool);
+
 /// Code, colour, tall, wide and how the wings are.
 type Look = (u8, u8, bool, bool, u8);
 
@@ -357,6 +388,15 @@ pub struct Scene {
     tiles: Vec<(u8, u8)>,
     text: Arc<Mesh>,
     beam: Arc<Mesh>,
+    /// The rows the beam is on.
+    beam_rows: (f32, f32),
+    /// For the remaster: whether it is on, and the field as last fitted.
+    remaster: bool,
+    tall: Tall,
+    /// How tightly each captured ship keeps to its boss, from 0 to 1.
+    ties: [f32; 4],
+    /// Pixels to leave free at the top and bottom of the remaster.
+    pub room: [usize; 2],
     bars: Arc<Vec<u32>>,
     stars: Vec<Star>,
     star_origin: Option<i32>,
@@ -366,7 +406,7 @@ pub struct Scene {
     ticks: u32,
     /// How far the camera has moved aside, this tick and the last.
     sway: (f32, f32),
-    camera: Option<((usize, usize), Camera)>,
+    camera: Option<(Fit, Camera)>,
     /// How far the camera is along from above the field to the ship, and
     /// from third person to first; this tick and the last.
     ride: (f32, f32),
@@ -395,6 +435,11 @@ impl Scene {
             tiles: Vec::new(),
             text: empty(),
             beam: empty(),
+            beam_rows: (0.0, 0.0),
+            remaster: false,
+            tall: Tall::default(),
+            ties: [0.0; 4],
+            room: [0; 2],
             bars: Arc::new(vec![0; W * BAR * 2]),
             stars: make_stars(),
             star_origin: None,
@@ -413,6 +458,7 @@ impl Scene {
 
     /// Looks at the machine; call after each of its ticks.
     pub fn tick(&mut self, game: &mut Game, view: View) {
+        self.remaster = view == View::Remaster;
         if view.rides() {
             self.picture = Arc::new(game.picture().to_vec());
         }
@@ -443,6 +489,7 @@ impl Scene {
             self.now[slot] = new;
         }
         self.follow_ship();
+        self.tie_ships();
         self.read_tiles(game);
 
         self.scroll.0 = self.scroll.1;
@@ -498,6 +545,17 @@ impl Scene {
         self.follow.1 -= less;
     }
 
+    /// A captured ship close behind its boss stays that close.
+    fn tie_ships(&mut self) {
+        for (i, tie) in self.ties.iter_mut().enumerate() {
+            let close = match (self.now[i], self.now[BOSSES.start + i]) {
+                (Some(ship), Some(boss)) => (ship.at.0 - boss.at.0).abs() < 6.0 && (ship.at.1 - boss.at.1).abs() < 20.0,
+                _ => false,
+            };
+            *tie += (f32::from(u8::from(close)) - *tie) * 0.12;
+        }
+    }
+
     fn read_tiles(&mut self, game: &Game) {
         let tiles: Vec<(u8, u8)> = (0..36 * 28).map(|i| game.cell(i % 28, i / 28)).collect();
         if tiles == self.tiles {
@@ -505,12 +563,18 @@ impl Scene {
         }
         let (mut text, mut beam) = (Vec::new(), Vec::new());
         let mut bars = vec![0; W * BAR * 2];
+        let (mut first, mut last) = (H, 0);
         for (i, (code, colour)) in tiles.iter().copied().enumerate().filter(|t| t.1 .0 != BLANK) {
             let (x, y) = (i % 28 * 8, i / 28 * 8);
             let picture = game.tile_picture(code, colour);
             if (BAR..H - BAR).contains(&y) {
-                let to = if BEAM.contains(&code) { &mut beam } else { &mut text };
-                voxel::add(to, &picture, (8, 8), [x as f32, y as f32, 0.0], Form::Flat);
+                if BEAM.contains(&code) {
+                    (first, last) = (first.min(y), last.max(y + 8));
+                    voxel::add(&mut beam, &picture, (8, 8), [x as f32, y as f32, 0.0], Form::Flat);
+                } else {
+                    let row = (self.tall.row(y as f32 + 4.0) - 4.0).round();
+                    voxel::add(&mut text, &picture, (8, 8), [x as f32, row, 0.0], Form::Flat);
+                }
             } else {
                 let y = if y < BAR { y } else { y - (H - 2 * BAR) };
                 for (row, line) in picture.chunks(8).enumerate() {
@@ -519,6 +583,7 @@ impl Scene {
                 }
             }
         }
+        self.beam_rows = (first as f32, last as f32);
         (self.text, self.beam) = (Arc::new(Mesh::new(text)), Arc::new(Mesh::new(beam)));
         (self.bars, self.tiles) = (Arc::new(bars), tiles);
     }
@@ -527,15 +592,29 @@ impl Scene {
     pub fn frame(&mut self, alpha: f32, size: (usize, usize), radar: bool) -> Frame {
         let (w, h) = size;
         let bar_scale = (h / H).min(w / W).max(1);
-        if self.camera.as_ref().is_none_or(|c| c.0 != size) {
-            self.camera = Some((size, Camera::fit(size, BAR * bar_scale)));
+        let room = if self.remaster { self.room } else { [0; 2] };
+        let fit = (size, room, self.remaster);
+        if self.camera.as_ref().is_none_or(|c| c.0 != fit) {
+            let bar = BAR * bar_scale;
+            let (camera, tall) = if self.remaster {
+                Camera::fit_tall(size, room.map(|r| r + bar))
+            } else {
+                (Camera::fit(size, bar), Tall::default())
+            };
+            self.camera = Some((fit, camera));
+            if self.tall != tall {
+                self.tall = tall;
+                // The writing must be placed again.
+                self.tiles.clear();
+            }
         }
+        let tall = self.tall;
         let mut camera = self.camera.as_ref().expect("just set").1;
         let between = |a: f32, b: f32| a + (b - a) * alpha;
         // Moves aside but keeps looking at the middle of the field.
         let sway = between(self.sway.0, self.sway.1);
         camera.eye[0] += sway;
-        let middle = camera.project([W as f32 / 2.0, H as f32 / 2.0, 0.0])[0];
+        let middle = camera.project([W as f32 / 2.0, (tall.row(BAR as f32) + (H - BAR) as f32) / 2.0, 0.0])[0];
         camera.shift[0] = -middle;
 
         let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
@@ -581,8 +660,15 @@ impl Scene {
             let old = self.before[slot].filter(|old| s.follows(old)).unwrap_or(*s);
             // A hair apart, so sides that touch don't flicker.
             let mut at = [between(old.at.0, s.at.0), between(old.at.1, s.at.1), slot as f32 * 0.013];
+            let turn = tall.turn(old.turn + turned_by(old.turn, s.turn) * alpha, at[1]);
+            let y = at[1];
+            at[1] = tall.row(y);
+            if let (Some(tie), Some(boss)) = (self.ties.get(slot), self.now.get(BOSSES.start + slot).copied().flatten()) {
+                let from = self.before[BOSSES.start + slot].filter(|old| boss.follows(old)).unwrap_or(boss);
+                let boss = between(from.at.1, boss.at.1);
+                at[1] += (tall.row(boss) + y - boss - at[1]) * tie;
+            }
             at[2] += lift(at[1]);
-            let turn = old.turn + turned_by(old.turn, s.turn) * alpha;
             let hood = if s.is_flying() { ride * first } else { 0.0 };
             let lean = between(old.lean, s.lean) * (1.0 - 0.6 * hood);
             let size = between(old.size, s.size) * (1.0 - (1.0 - HOOD_SIZE) * hood);
@@ -649,13 +735,16 @@ impl Scene {
         }
         // Seen from the side the beam needs some height.
         let layers = if ride > 0.0 { vec![-6.0, 0.0, 6.0] } else { vec![-4.0] };
-        let beams = layers.into_iter().map(|z| Solid { mesh: self.beam.clone(), at: [0.0, 0.0, z], axes: IDENTITY }).collect();
+        let (top, bottom) = self.beam_rows;
+        let longer = if bottom > top { (tall.row(bottom) - tall.row(top)) / (bottom - top) } else { 1.0 };
+        let (down, long) = (tall.row(top) - top * longer, [IDENTITY[0], [0.0, longer, 0.0], IDENTITY[2]]);
+        let beams = layers.into_iter().map(|z| Solid { mesh: self.beam.clone(), at: [0.0, down, z], axes: long }).collect();
         // From behind the enemies, or from behind the camera.
         let sun = [-0.45, -0.5 + 1.1 * ride, 0.75];
         let radar_scale = (h as f32 * 0.36 / H as f32).min(w as f32 * 0.25 / W as f32);
         let radar = (radar && ride > 0.5).then(|| (self.picture.clone(), radar_scale));
         let (eye, camera, bars) = (camera.eye, camera.rows(), self.bars.clone());
-        Frame { size, camera, eye, stars, solids, beams, sun, lights, glows, bars, bar_scale, radar, margin: 0 }
+        Frame { size, camera, eye, stars, solids, beams, sun, lights, glows, bars, bar_scale, radar, margin: 0, room }
     }
 }
 
@@ -780,6 +869,21 @@ mod tests {
             }
             assert!(filled, "{size:?} leaves room unused");
         }
+    }
+
+    #[test]
+    fn the_remaster_fills_tall_windows_only() {
+        let (_, tall) = Camera::fit_tall((1920, 1080), [48, 48]);
+        assert_eq!(tall, Tall::default());
+        // An iPhone 11, with room for its camera and the controls.
+        let (size, edges) = ((828, 1792), [96 + 48, 240 + 48]);
+        let (cam, tall) = Camera::fit_tall(size, edges);
+        assert!((60.0..180.0).contains(&tall.0), "{tall:?}");
+        let pixel = |y: f32| (1.0 - cam.project([112.0, tall.row(y), 0.0])[1]) * size.1 as f32 / 2.0;
+        assert!((pixel(16.0) - edges[0] as f32).abs() < 30.0, "{}", pixel(16.0));
+        assert!((pixel(272.0) - (size.1 - edges[1]) as f32).abs() < 30.0, "{}", pixel(272.0));
+        let wide = cam.project([224.0, 272.0, 0.0])[0];
+        assert!((0.94..0.97).contains(&wide), "{wide}");
     }
 
     #[test]

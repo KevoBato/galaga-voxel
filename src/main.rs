@@ -10,6 +10,7 @@ use galaga_voxel::display::{monitor_size, set_fullscreen, Scaler};
 use galaga_voxel::frame_clock::{FrameCap, FrameClock};
 use galaga_voxel::game::{self, Game, Starter, H, SCORES, W};
 use galaga_voxel::gpu::Gpu;
+use galaga_voxel::native::SHIP;
 use galaga_voxel::menu::{self, Action, Menu, Presses};
 use galaga_voxel::pad::{self, PadState, Pads};
 use galaga_voxel::rom::{self, Roms};
@@ -73,7 +74,7 @@ fn main() {
     let (settings_file, scores_file) = (home.join(settings::FILE), home.join(settings::SCORES_FILE));
     let mut settings = Settings::load(&settings_file);
     settings.fullscreen |= args.iter().any(|a| a == "--fullscreen");
-    for (flag, view) in [("--voxel", View::Voxel), ("--first", View::First), ("--third", View::Third)] {
+    for (flag, view) in [("--voxel", View::Voxel), ("--remaster", View::Remaster), ("--first", View::First), ("--third", View::Third)] {
         if args.iter().any(|a| a == flag) {
             settings.view = view;
         }
@@ -109,28 +110,35 @@ fn main() {
     run(&mut window, gpu.as_mut(), &mut game, &mut settings, windowed, &settings_file, &scores_file, &args);
 }
 
-/// `--shots FOLDER WIDTH HEIGHT TICK... [first|third] [menu]` plays by itself from the start of a
+/// `--shots FOLDER WIDTH HEIGHT TICK... [remaster|first|third] [menu] [phone] [caught]` plays by itself from the start of a
 /// game and saves the view at those ticks, for checking how it looks.
 fn shots(args: &[String], game: &mut Game, gpu: &mut Gpu) {
     let number = |i: usize| args[i].parse::<usize>().expect("a number");
     let (w, h) = (number(1), number(2));
-    let view = match args.iter().map(|a| a.as_str()).find(|a| ["first", "third"].contains(a)) {
+    let view = match args.iter().map(|a| a.as_str()).find(|a| ["remaster", "first", "third"].contains(a)) {
+        Some("remaster") => View::Remaster,
         Some("first") => View::First,
         Some(_) => View::Third,
         None => View::Voxel,
     };
     let mut scene = Scene::new();
+    if args.iter().any(|a| a == "phone") {
+        // As an iPhone 11 has it.
+        scene.room = [w * 48 / 414, w * 118 / 414];
+    }
     let mut starter = Starter::new(1);
     while let Some(held) = starter.step(game.playing()) {
         game.tick(held);
         scene.tick(game, view);
     }
     let ticks: Vec<usize> = args[3..].iter().filter_map(|a| a.parse().ok()).collect();
+    let caught = args.iter().any(|a| a == "caught");
     let last = ticks.iter().copied().max().unwrap_or(0);
     let mut slowest = std::time::Duration::ZERO;
     for t in 1..=last {
         let way = if t / 70 % 2 == 0 { game::LEFT } else { game::RIGHT };
-        game.tick(way | if t % 8 < 4 { game::FIRE } else { 0 });
+        let fire = if t % 8 < 4 { game::FIRE } else { 0 };
+        game.tick(if caught { toward_beam(game, t) } else { way | fire });
         scene.tick(game, view);
         let began = Instant::now();
         gpu.draw_scene(&scene.frame(0.5, (w, h), true));
@@ -154,6 +162,22 @@ fn shots(args: &[String], game: &mut Game, gpu: &mut Gpu) {
         }
     }
     println!("{}: slowest picture took {slowest:?} to ask for", gpu.name());
+}
+
+/// Buttons for a player who flies into the first tractor beam.
+fn toward_beam(game: &Game, t: usize) -> u8 {
+    let beam = |i: &usize| (0x4E..=0x7F).contains(&game.cell(i % 28, i / 28).0);
+    let places: Vec<usize> = (2 * 28..34 * 28).filter(beam).map(|i| i % 28 * 8 + 4).collect();
+    if places.is_empty() {
+        let way = if t / 81 % 2 == 0 { game::LEFT } else { game::RIGHT };
+        return way | if t % 8 < 4 { game::FIRE } else { 0 };
+    }
+    let aside = (places.iter().sum::<usize>() / places.len()) as i32 + 9 - i32::from(game.sprites()[SHIP].x);
+    match aside {
+        3.. => game::RIGHT,
+        ..=-3 => game::LEFT,
+        _ => 0,
+    }
 }
 
 /// `--models FILE` saves a picture of every detailed model from several sides.
@@ -233,7 +257,7 @@ fn run(
         if window.is_key_pressed(Key::F11, KeyRepeat::No) {
             settings.fullscreen = !settings.fullscreen;
         }
-        for (key, view) in [(Key::F1, View::Classic), (Key::F3, View::Voxel), (Key::F4, View::First), (Key::F6, View::Third)] {
+        for (key, view) in [(Key::F1, View::Classic), (Key::F3, View::Voxel), (Key::F7, View::Remaster), (Key::F4, View::First), (Key::F6, View::Third)] {
             if window.is_key_pressed(key, KeyRepeat::No) {
                 settings.view = view;
             }

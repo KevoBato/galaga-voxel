@@ -25,6 +25,7 @@ pub struct GvInput {
     tapped: u32,
     tap: [i32; 2],
     margin: u32,
+    room: [u32; 2],
 }
 
 /// Copies `text` into `out`, cut to fit and ended with a nul.
@@ -85,7 +86,7 @@ pub unsafe extern "C" fn gv_install_zip(
 }
 
 /// Runs and draws one frame. Returns 1 while a game is on, plus 2 while the
-/// menu is open, or -1 with a reason in `error` if drawing can't start.
+/// menu is open and 4 when it wants the whole screen, or -1 with a reason in `error` if drawing can't start.
 ///
 /// # Safety
 /// `app` must come from `gv_open`, and an OpenGL ES 3.0 context must be
@@ -119,10 +120,11 @@ pub unsafe extern "C" fn gv_frame(
         pad: PadState { kind, buttons: i.buttons, left: i.left.into(), ..PadState::default() },
         tap: (i.tapped != 0).then_some(i.tap.into()),
         margin: i.margin as usize,
+        room: i.room.map(|r| r as usize),
     };
     app.phone.update(&input, dt, (w as usize, h as usize));
     app.phone.draw(gpu);
-    i32::from(app.phone.playing()) | i32::from(app.phone.menu_open()) << 1
+    i32::from(app.phone.playing()) | i32::from(app.phone.menu_open()) << 1 | i32::from(app.phone.tall()) << 2
 }
 
 /// Call when the app leaves the screen.

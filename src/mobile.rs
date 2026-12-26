@@ -24,6 +24,8 @@ pub struct Input {
     pub tap: Option<(i32, i32)>,
     /// Pixels at the right to keep the radar out of.
     pub margin: usize,
+    /// Pixels at the top and bottom to leave free in the remaster.
+    pub room: [usize; 2],
 }
 
 /// Ticks a changed score table must rest before it is saved.
@@ -107,6 +109,11 @@ impl Phone {
 
     pub fn playing(&self) -> bool {
         self.game.playing()
+    }
+
+    /// Whether the view wants the whole of an upright screen.
+    pub fn tall(&self) -> bool {
+        self.settings.view == View::Remaster
     }
 
     pub fn menu_open(&self) -> bool {
@@ -193,7 +200,7 @@ impl Phone {
         self.wait_for_release |= was_open && !self.menu.is_open();
         self.menu_stale |= self.menu.is_open()
             && (!was_open || pressed != 0 || input.tap.is_some() || size != self.size || last.kind != pad.kind);
-        (self.size, self.margin) = (size, input.margin);
+        (self.size, self.margin, self.scene.room) = (size, input.margin, input.room);
         self.audio.set_volume(self.settings.volume, self.menu.is_open());
         self.run_ticks(dt);
     }

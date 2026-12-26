@@ -19,4 +19,5 @@ pub mod scene;
 mod sdl;
 pub mod sculpt;
 pub mod settings;
+pub mod tall;
 pub mod voxel;

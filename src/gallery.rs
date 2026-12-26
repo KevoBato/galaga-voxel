@@ -37,6 +37,6 @@ pub fn frame(size: (usize, usize), columns: usize, sides: &[Side], inks: impl Fn
     let camera = [[x, 0.0, 0.0, -wide / 2.0 * x], [0.0, -y, 0.0, tall / 2.0 * y], [0.0, 0.0, -0.02, 0.0], [0.0, 0.0, 0.0, 1.0]];
     Frame {
         size, camera, solids, eye: [wide / 2.0, tall / 2.0, 2000.0], sun: [-0.45, -0.5, 0.75], stars: vec![], beams: vec![],
-        lights: vec![], glows: vec![], bars: Arc::new(vec![0; W * 32]), bar_scale: 1, radar: None, margin: 0,
+        lights: vec![], glows: vec![], bars: Arc::new(vec![0; W * 32]), bar_scale: 1, radar: None, margin: 0, room: [0; 2],
     }
 }
