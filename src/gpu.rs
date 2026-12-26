@@ -3,13 +3,13 @@
 //! `Gpu::new` fails where this isn't possible; the caller then shows the
 //! classic view with the processor.
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "ios", target_os = "linux"))]
 pub use card::Gpu;
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "ios", target_os = "linux")))]
 pub use stub::Gpu;
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "ios", target_os = "linux")))]
 mod stub {
     use crate::scene::Frame;
 
@@ -41,7 +41,7 @@ mod stub {
 }
 
 /// The older OpenGL functions, which Windows has in its own library.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "ios", target_os = "linux"))]
 #[allow(non_snake_case)]
 mod older {
     use std::ffi::c_void;
@@ -66,7 +66,33 @@ mod older {
     pub const GL_UNSIGNED_BYTE: u32 = 0x1401;
     pub const GL_VERSION: u32 = 0x1F02;
 
+    #[cfg(target_os = "ios")]
+    #[link(name = "OpenGLES", kind = "framework")]
+    extern "C" {
+        pub fn glBindTexture(target: u32, texture: u32);
+        pub fn glBlendFunc(from: u32, to: u32);
+        pub fn glClear(what: u32);
+        pub fn glClearColor(r: f32, g: f32, b: f32, a: f32);
+        pub fn glDepthFunc(test: u32);
+        pub fn glDepthMask(on: u8);
+        pub fn glDisable(what: u32);
+        pub fn glDrawArrays(shape: u32, first: i32, count: i32);
+        pub fn glGetError() -> u32;
+        pub fn glEnable(what: u32);
+        pub fn glGenTextures(n: i32, out: *mut u32);
+        pub fn glGetString(what: u32) -> *const u8;
+        pub fn glReadPixels(x: i32, y: i32, w: i32, h: i32, format: u32, kind: u32, out: *mut c_void);
+        pub fn glTexImage2D(
+            target: u32, level: i32, internal: i32, w: i32, h: i32, border: i32, format: u32, kind: u32,
+            pixels: *const c_void
+        );
+        pub fn glTexParameteri(target: u32, name: u32, value: i32);
+        pub fn glViewport(x: i32, y: i32, w: i32, h: i32);
+        pub fn glGetIntegerv(what: u32, out: *mut i32);
+    }
+
     /// Wraps functions the driver hands out by name, as with the newer ones.
+    #[cfg(target_os = "linux")]
     macro_rules! by_name {
         ($(fn $name:ident($($arg:ident: $kind:ty),*) $(-> $ret:ty)?;)*) => {
             /// Checks that the driver has them all.
@@ -87,6 +113,7 @@ mod older {
         };
     }
 
+    #[cfg(target_os = "linux")]
     by_name! {
         fn glBindTexture(target: u32, texture: u32);
         fn glBlendFunc(from: u32, to: u32);
@@ -110,7 +137,7 @@ mod older {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "ios", target_os = "linux"))]
 mod card {
     use std::collections::HashMap;
     use std::ffi::{c_char, c_void, CStr};
@@ -122,7 +149,7 @@ mod card {
     #[cfg(windows)]
     use windows_sys::Win32::Graphics::OpenGL::*;
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "ios", target_os = "linux"))]
     use super::older::*;
     use crate::game::W;
     #[cfg(target_os = "linux")]
@@ -131,6 +158,8 @@ mod card {
     use crate::voxel::{Mesh, FLOATS};
 
     const BGRA: u32 = 0x80E1;
+    /// How pictures are kept: Apple takes BGRA pixels only for plain RGBA.
+    const STORED: u32 = if cfg!(target_os = "ios") { 0x1908 } else { RGBA8 };
     const RGBA8: u32 = 0x8058;
     const DEPTH24: u32 = 0x81A6;
     const CLAMP_TO_EDGE: i32 = 0x812F;
@@ -153,6 +182,16 @@ mod card {
     unsafe fn find(name: &'static str) -> Option<unsafe extern "system" fn() -> isize> {
         // Some drivers return 1, 2, 3 or -1 for "missing".
         wglGetProcAddress(name.as_ptr()).filter(|f| !matches!(*f as usize as isize, -1..=3))
+    }
+
+    #[cfg(target_os = "ios")]
+    unsafe fn find(name: &'static str) -> Option<unsafe extern "system" fn() -> isize> {
+        extern "C" {
+            fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        // Apple's RTLD_DEFAULT: look in everything already loaded.
+        let found = dlsym(-2isize as *mut c_void, name.as_ptr().cast());
+        (!found.is_null()).then(|| std::mem::transmute(found))
     }
 
     #[cfg(target_os = "linux")]
@@ -393,6 +432,30 @@ void main() {
         }
     }
 
+    /// On iOS the app owns the context, and shows what is in its own
+    /// framebuffer. These are that and its colour part.
+    #[cfg(target_os = "ios")]
+    struct Surface {
+        frame: u32,
+        part: u32,
+    }
+
+    #[cfg(target_os = "ios")]
+    impl Surface {
+        fn bound() -> Self {
+            let (mut frame, mut part) = (0, 0);
+            // SAFETY: each writes one number.
+            unsafe {
+                glGetIntegerv(0x8CA6, &mut frame);
+                glGetIntegerv(0x8CA7, &mut part);
+            }
+            Self { frame: frame as u32, part: part as u32 }
+        }
+
+        /// The app does this.
+        fn swap(&self) {}
+    }
+
     pub struct Gpu {
         gl: Gl,
         surface: Surface,
@@ -447,6 +510,23 @@ void main() {
             }
         }
 
+        /// Takes over the OpenGL ES 3.0 context current on this thread, which
+        /// must stay current for every later call.
+        #[cfg(target_os = "ios")]
+        pub fn current() -> Result<Self, String> {
+            // Setting up changes what is bound, so note the screen first.
+            let screen = Surface::bound();
+            // SAFETY: the caller made a context current.
+            unsafe { Self::set_up(screen) }
+        }
+
+        /// Shows the next picture in the framebuffer bound now. Call before
+        /// drawing each one.
+        #[cfg(target_os = "ios")]
+        pub fn aim(&mut self) {
+            self.surface = Surface::bound();
+        }
+
         /// As on Windows.
         #[cfg(target_os = "linux")]
         pub fn new(window: &minifb::Window) -> Result<Self, String> {
@@ -464,7 +544,8 @@ void main() {
             let (name, version) = (text(GL_RENDERER), text(GL_VERSION));
             let mut parts = version.split(['.', ' ']).map(|n| n.parse::<u32>().unwrap_or(0));
             let number = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-            if number < (3, 3) || name.contains("GDI Generic") {
+            // "OpenGL ES 3.0" is asked for by the app itself.
+            if !cfg!(target_os = "ios") && number < (3, 3) || name.contains("GDI Generic") {
                 return Err(format!("needs OpenGL 3.3, but {name} has {version}"));
             }
             // No waiting for the monitor: `FrameClock` sets the pace.
@@ -588,7 +669,7 @@ void main() {
                 }
                 self.draw_shapes(&bars, self.pictures[1]);
                 if let Some((picture, k)) = &frame.radar {
-                    self.draw_radar(picture, *k, (w as f32, tall));
+                    self.draw_radar(picture, *k, ((w - frame.margin.min(w)) as f32, tall));
                 }
             }
             self.tidy();
@@ -675,6 +756,13 @@ void main() {
             // SAFETY: the context is current.
             unsafe {
                 self.finish();
+                #[cfg(target_os = "ios")]
+                {
+                    self.copy(self.canvas.done, self.surface.frame);
+                    (self.gl.glBindFramebuffer)(FRAMEBUFFER, self.surface.frame);
+                    (self.gl.glBindRenderbuffer)(RENDERBUFFER, self.surface.part);
+                }
+                #[cfg(not(target_os = "ios"))]
                 self.copy(self.canvas.done, 0);
             }
             self.surface.swap();
@@ -762,8 +850,12 @@ void main() {
         assert!(pixels.len() >= w * h);
         glBindTexture(GL_TEXTURE_2D, texture);
         let (w, h) = (w as i32, h as i32);
-        glTexImage2D(GL_TEXTURE_2D, 0, RGBA8 as i32, w, h, 0, BGRA, GL_UNSIGNED_BYTE, pixels.as_ptr().cast());
+        glTexImage2D(GL_TEXTURE_2D, 0, STORED as i32, w, h, 0, BGRA, GL_UNSIGNED_BYTE, pixels.as_ptr().cast());
     }
+
+    /// How shaders for OpenGL ES begin.
+    #[cfg(target_os = "ios")]
+    const ES_VERSION: &str = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;";
 
     /// Compiles a program.
     unsafe fn link(gl: &Gl, vertex: &str, fragment: &str) -> Result<u32, String> {
@@ -774,6 +866,8 @@ void main() {
         let id = (gl.glCreateProgram)();
         for (kind, source) in [(VERTEX_SHADER, vertex), (FRAGMENT_SHADER, fragment)] {
             let shader = (gl.glCreateShader)(kind);
+            #[cfg(target_os = "ios")]
+            let source = &source.replace("#version 330", ES_VERSION);
             let (text, size) = (source.as_ptr() as *const c_char, source.len() as i32);
             (gl.glShaderSource)(shader, 1, &text, &size);
             (gl.glCompileShader)(shader);

@@ -66,6 +66,8 @@ pub struct Frame {
     pub bar_scale: usize,
     /// The arcade picture for the radar, and its window pixels to a pixel.
     pub radar: Option<(Arc<Vec<u32>>, f32)>,
+    /// Pixels at the right to keep it out of, for a phone's camera.
+    pub margin: usize,
 }
 
 /// One of the machine's 64 sprites, as it is shown.
@@ -305,10 +307,11 @@ impl Camera {
     /// A camera level with the field at `eye`, seeing slopes from `low` to
     /// `high` above its own height.
     fn level(eye: [f32; 3], (low, high): (f32, f32), aspect: f32) -> Self {
-        // Tall windows see more above and below, not less to the sides.
+        // Tall windows see more above, not less to the sides.
         let half = ((high - low) / 2.0).max(0.58 / aspect);
+        let middle = low + half;
         let zoom = 1.0 / half;
-        Self { eye, tilt: PI / 2.0, zoom: [zoom / aspect, zoom], shift: [0.0, -(low + high) / 2.0 * zoom], near: 3.0 }
+        Self { eye, tilt: PI / 2.0, zoom: [zoom / aspect, zoom], shift: [0.0, -middle * zoom], near: 3.0 }
     }
 
     /// Part of the way from this camera to another.
@@ -663,10 +666,10 @@ impl Scene {
         let beams = layers.into_iter().map(|z| Solid { mesh: self.beam.clone(), at: [0.0, 0.0, z], axes: IDENTITY }).collect();
         // From behind the enemies, or from behind the camera.
         let sun = [-0.45, -0.5 + 1.1 * ride, 0.75];
-        let radar_scale = (h as f32 * 0.36 / H as f32).min(w as f32 * 0.3 / W as f32);
+        let radar_scale = (h as f32 * 0.36 / H as f32).min(w as f32 * 0.25 / W as f32);
         let radar = (radar && ride > 0.5).then(|| (self.picture.clone(), radar_scale));
         let (eye, camera, bars) = (camera.eye, camera.rows(), self.bars.clone());
-        Frame { size, camera, eye, stars, solids, beams, sun, lights, glows, bars, bar_scale, radar }
+        Frame { size, camera, eye, stars, solids, beams, sun, lights, glows, bars, bar_scale, radar, margin: 0 }
     }
 }
 

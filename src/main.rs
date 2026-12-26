@@ -158,42 +158,16 @@ fn shots(args: &[String], game: &mut Game, gpu: &mut Gpu) {
 
 /// `--models FILE` saves a picture of every detailed model from several sides.
 fn save_models(file: &Path, game: &Game, gpu: &mut Gpu) {
-    use galaga_voxel::scene::{Frame, Solid};
-    use galaga_voxel::{sculpt, voxel::Mesh};
-    use std::sync::Arc;
-    // Code and colour, as the arcade uses them.
-    let rows = [
-        (0x06, 9), (0x0E, 0), (0x0E, 1), (0x16, 2), (0x1E, 3), (0x56, 4), (0x5E, 5), (0x66, 6), (0x6E, 2), (0x70, 3), (0x7E, 7),
-    ];
-    // Wings, then how far it is turned: about its length, then tipped back.
-    let views = [(0, 0.0f32, 0.0f32), (5, 0.0, 0.0), (0, 0.0, 0.8), (3, 0.7, 0.8), (0, 0.0, 1.4), (0, 1.5, 0.0)];
-    let (cell, wide) = (190.0f32, views.len());
-    let size = ((cell as usize) * wide, cell as usize * rows.len());
-    let mut solids = Vec::new();
-    for (row, (code, colour)) in rows.into_iter().enumerate() {
-        let kind = sculpt::Kind::of(code).expect("a model");
-        let (from, places) = kind.colours_at();
-        let picture = game.sprite_picture(from, colour);
-        let inks = places.map(|(x, y)| picture[y * 16 + x]);
-        for (column, (pose, spin, tip)) in views.into_iter().enumerate() {
-            let began = Instant::now();
-            let corners = sculpt::model(kind, inks, pose);
-            println!("{kind:?} {pose}: {} faces in {:?}", corners.len() / 60, began.elapsed());
-            let ((s, c), (ts, tc)) = (spin.sin_cos(), tip.sin_cos());
-            let axes = [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]].map(|[x, y, z]| [x, y * tc + z * ts, z * tc - y * ts]);
-            let at = [column as f32 * 19.0 + 9.5, row as f32 * 19.0 + 9.5, 0.0];
-            solids.push(Solid { mesh: Arc::new(Mesh::new(corners)), at, axes });
-        }
-    }
-    let (w, h) = (wide as f32 * 19.0, rows.len() as f32 * 19.0);
-    let camera = [[2.0 / w, 0.0, 0.0, -1.0], [0.0, -2.0 / h, 0.0, 1.0], [0.0, 0.0, -0.02, 0.0], [0.0, 0.0, 0.0, 1.0]];
-    let frame = Frame {
-        size, camera, solids, eye: [w / 2.0, h / 2.0, 2000.0], sun: [-0.45, -0.5, 0.75], stars: vec![], beams: vec![],
-        lights: vec![], glows: vec![], bars: Arc::new(vec![0; game::W * 32]), bar_scale: 1, radar: None,
-    };
-    gpu.draw_scene(&frame);
+    use galaga_voxel::gallery;
+    let sides = [(0, 0.0, 0.0), (5, 0.0, 0.0), (0, 0.0, 0.8), (3, 0.7, 0.8), (0, 0.0, 1.4), (0, 1.5, 0.0)];
+    let (w, h) = (190 * sides.len(), 190 * gallery::ALL.len());
+    gpu.draw_scene(&gallery::frame((w, h), sides.len(), &sides, |kind, colour| {
+        let (code, places) = kind.colours_at();
+        let picture = game.sprite_picture(code, colour);
+        places.map(|(x, y)| picture[y * 16 + x])
+    }));
     let px = gpu.read_back().iter().map(|p| p | 0xFF00_0000).collect();
-    save(file, &galaga_voxel::png::encode(&galaga_voxel::png::Image { w: size.0, h: size.1, px }));
+    save(file, &galaga_voxel::png::encode(&galaga_voxel::png::Image { w, h, px }));
 }
 
 #[allow(clippy::too_many_arguments)]

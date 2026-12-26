@@ -36,6 +36,10 @@ from its pictures. `--models FILE` saves a picture of every model from several s
 
 On Linux, `linux/build.sh` makes the AppImage; run it on Ubuntu 22.04 so it starts on older systems too.
 
+For iPhones, `ios/build.sh` makes an unsigned IPA for sideloading, on a Mac with Xcode; the "iPhone app" workflow does
+it on GitHub. The app asks for your `galaga.zip`, or finds it in its folder in the Files app. Drag on the left half of
+the screen to move and tap the right half to fire, or connect a controller.
+
 `cargo test --release` needs no ROMs. With `roms/galaga.zip` in place,
 `cargo test --release -- --include-ignored` also plays the game and compares 12,000 frames of memory,
 picture and sound with a known-good run.

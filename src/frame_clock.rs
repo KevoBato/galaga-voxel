@@ -59,8 +59,14 @@ impl FrameClock {
 
     /// Adds the time since the last call and returns how many ticks to run now.
     pub fn ticks_due(&mut self, now: Instant) -> u32 {
-        self.acc += now.saturating_duration_since(self.last);
+        let passed = now.saturating_duration_since(self.last);
         self.last = now;
+        self.pass(passed)
+    }
+
+    /// The same for a screen that says how long each picture is shown.
+    pub fn pass(&mut self, time: Duration) -> u32 {
+        self.acc += time;
         let mut due = 0;
         while self.acc >= self.tick {
             self.acc -= self.tick;

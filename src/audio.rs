@@ -72,6 +72,11 @@ impl Audio {
         }
     }
 
+    /// What is waiting to be played, for a system that asks for it.
+    pub fn queue(&self) -> Arc<Mutex<Queue>> {
+        self.queue.clone()
+    }
+
     pub fn push(&self, sound: &[i16]) {
         if let Ok(mut q) = self.queue.lock() {
             q.push(sound);

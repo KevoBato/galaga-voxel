@@ -6,7 +6,8 @@ description = "Unofficial Galaga for modern screens, playing from your own ROM s
 license = "MIT AND Apache-2.0"
 publish = false
 
-[target.'cfg(not(target_os = "linux"))'.dependencies]
+# iOS has its own app around the library, in `ios/`.
+[target.'cfg(not(any(target_os = "ios", target_os = "linux")))'.dependencies]
 minifb = "0.27"
 
 # On Linux the window is always an X11 one, which Wayland desktops show too,
