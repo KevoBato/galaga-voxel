@@ -105,7 +105,7 @@ impl Item {
             Self::Radar => if s.radar { "ON" } else { "OFF" }.into(),
             Self::Volume if s.volume == 0 => "OFF".into(),
             Self::Volume => format!("{}%", s.volume * 100 / MAX_VOLUME),
-            Self::Lives => LIVES[s.lives].0.to_string(),
+            Self::Lives => LIVES[s.lives].to_string(),
             Self::Difficulty => DIFFICULTIES[s.difficulty].0.into(),
             Self::FullScreen => if s.fullscreen { "ON" } else { "OFF" }.into(),
             Self::DeadZone => format!("{}%", s.dead_zone),

@@ -181,7 +181,7 @@ impl Phone {
             self.settings.radar ^= pressed_now(pad::Y);
         }
         if (self.settings.lives, self.settings.difficulty) != (before.lives, before.difficulty) {
-            self.game.set_switches(self.settings.lives, self.settings.difficulty);
+            self.game.set_options(self.settings.lives, self.settings.difficulty);
         }
         if !self.menu.is_open() {
             self.save_settings();

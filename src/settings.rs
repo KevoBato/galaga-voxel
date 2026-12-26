@@ -79,7 +79,7 @@ impl Settings {
                 "radar" => s.radar = value != "off",
                 "fullscreen" => s.fullscreen = value == "on",
                 "volume" => s.volume = number(s.volume, MAX_VOLUME),
-                "lives" => s.lives = LIVES.iter().position(|l| l.0.to_string() == value).unwrap_or(s.lives),
+                "lives" => s.lives = LIVES.iter().position(|l| l.to_string() == value).unwrap_or(s.lives),
                 "difficulty" => {
                     let at = DIFFICULTIES.iter().position(|d| d.0.eq_ignore_ascii_case(value));
                     s.difficulty = at.unwrap_or(s.difficulty);
@@ -98,7 +98,7 @@ impl Settings {
             if self.radar { "on" } else { "off" },
             if self.fullscreen { "on" } else { "off" },
             self.volume,
-            LIVES[self.lives].0,
+            LIVES[self.lives],
             DIFFICULTIES[self.difficulty].0.to_lowercase(),
             self.dead_zone
         )

@@ -3,7 +3,7 @@ name: iPhone app
 on:
   push:
     branches: [ios]
-    paths: ["src/**", "core/**", "build.rs", "ios/**", "Cargo.*", ".github/workflows/ios.yml"]
+    paths: ["src/**", "build.rs", "ios/**", "Cargo.*", ".github/workflows/ios.yml"]
   workflow_dispatch:
 
 permissions:

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 pub const ZIP: &str = "galaga.zip";
 pub const SIZE: usize = 0x4000 + 0x1000 + 0x1000 + 0x1000 + 0x2000 + 0x220 + 0x200;
 
-/// The MAME set, Namco Rev. B, in the order the core wants: name, CRC, size.
+/// The MAME set, Namco Rev. B, in the order the game wants: name, CRC, size.
 const CHIPS: [(&str, u32, usize); 14] = [
     ("gg1_1b.3p", 0xab036c9f, 0x1000),
     ("gg1_2b.3m", 0xd9232240, 0x1000),
@@ -24,6 +24,7 @@ const CHIPS: [(&str, u32, usize); 14] = [
 ];
 
 /// The set's files, one after another.
+#[derive(Clone)]
 pub struct Roms(pub Vec<u8>);
 
 impl Roms {

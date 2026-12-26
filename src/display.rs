@@ -60,7 +60,7 @@ impl Scaler {
                 out: vec![0; width * height],
             };
         }
-        for (source, line) in picture.chunks_exact(W).zip(self.stretched.chunks_exact_mut(width)) {
+        for (source, line) in picture.as_chunks::<W>().0.iter().zip(self.stretched.chunks_exact_mut(width)) {
             for (pixel, sample) in line.iter_mut().zip(&self.columns) {
                 *pixel = sample.map_or(0, |(a, b, weight)| blend(source[a], source[b], weight));
             }

@@ -3,13 +3,6 @@
 use galaga_voxel::game::*;
 use galaga_voxel::rom::Roms;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
-
-/// The core can only run one game at a time.
-fn alone() -> MutexGuard<'static, ()> {
-    static ONE: Mutex<()> = Mutex::new(());
-    ONE.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 fn roms() -> Roms {
     Roms::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("roms/galaga.zip")).unwrap()
@@ -30,49 +23,20 @@ fn start(game: &mut Game, players: u8) {
     assert!(game.playing(), "the game did not start");
 }
 
-/// Buttons for a tick of a made-up player who sweeps and fires. The C check
-/// in `core/fingerprint.c` has the same one.
+/// Buttons for a tick of a made-up player who sweeps and fires.
 fn script(t: u32) -> u8 {
     let coin = if (1500..1508).contains(&t) { COIN } else { 0 };
     let begin = if (1600..1608).contains(&t) { START1 } else { 0 };
     if t < 1700 {
         return coin | begin;
     }
-    let way = if t / 70 % 2 == 0 { LEFT } else { RIGHT };
+    let way = if (t / 70).is_multiple_of(2) { LEFT } else { RIGHT };
     way | if t % 8 < 4 { FIRE } else { 0 }
-}
-
-/// Memory, picture and sound of every tick, in one number each.
-#[test]
-#[ignore = "needs roms/galaga.zip"]
-fn fingerprint() {
-    let _alone = alone();
-    let mut game = Game::power_on(&roms(), 1, 0);
-    let (mut memory, mut picture, mut sound) = (0xcbf29ce484222325u64, 0xcbf29ce484222325u64, 0xcbf29ce484222325u64);
-    let mix = |h: &mut u64, v: u64| *h = (*h ^ v).wrapping_mul(0x100000001b3);
-    let mut heard = Vec::new();
-    let began = std::time::Instant::now();
-    for t in 0..12_000 {
-        game.tick(script(t));
-        (0x8000..0xA000).for_each(|at| mix(&mut memory, u64::from(game.peek(at))));
-        heard.extend(game.sound().iter().flat_map(|s| s.to_le_bytes()));
-        game.sound().iter().for_each(|s| mix(&mut sound, u64::from(*s as u16)));
-        game.picture().iter().for_each(|p| mix(&mut picture, u64::from(*p)));
-    }
-    assert_eq!(game.lost_at(), None);
-    if let Ok(file) = std::env::var("SOUND_FILE") {
-        std::fs::write(file, heard).unwrap();
-    }
-    // Changed once, with the 06xx's read line (core/README.md): the same up to
-    // the first game over, which used to leave false credits.
-    assert_eq!((memory, picture, sound), (0x380078e61f04ccbf, 0x044dcaca38a7201b, 0xdb03dd3542202307));
-    println!("memory {memory:016x} picture {picture:016x} sound {sound:016x} in {:?}", began.elapsed());
 }
 
 #[test]
 #[ignore = "needs roms/galaga.zip"]
 fn a_game_starts_and_plays() {
-    let _alone = alone();
     let began = std::time::Instant::now();
     let mut game = Game::new(&roms(), 1, 0);
     println!("title after {:?}", began.elapsed());
@@ -92,21 +56,19 @@ fn a_game_starts_and_plays() {
     }
     shot(&mut game, "later.png");
     assert!(heard > 500, "sound in only {heard} ticks");
-    assert_eq!(game.lost_at(), None);
 }
 
 #[test]
 #[ignore = "needs roms/galaga.zip"]
 fn lives_two_players_restart_and_scores_work() {
-    let _alone = alone();
     let mut game = Game::new(&roms(), 1, 0);
-    for (place, (lives, _)) in LIVES.iter().enumerate() {
-        game.set_switches(place, 0);
+    for (place, lives) in LIVES.iter().enumerate() {
+        game.set_options(place, 0);
         assert!(game.is_stale());
         game.restart();
         start(&mut game, 1);
         (0..400).for_each(|_| game.tick(0));
-        let spare = game.peek(0x9820);
+        let spare = game.world().player.ships;
         assert_eq!(spare + 1, *lives);
     }
     let mut table = game.scores();
@@ -122,7 +84,6 @@ fn lives_two_players_restart_and_scores_work() {
 #[ignore = "needs roms/galaga.zip"]
 fn the_menu_draws_over_the_game() {
     use galaga_voxel::{display::Scaler, menu::Menu, png, settings::Settings};
-    let _alone = alone();
     let mut game = Game::new(&roms(), 1, 0);
     start(&mut game, 1);
     (0..700).for_each(|t| game.tick(script(1700 + t)));
@@ -145,11 +106,10 @@ fn the_menu_draws_over_the_game() {
     println!("4K scaling takes {:?} a picture", began.elapsed() / 50);
 }
 
-/// Buttons used to be read as credits after some game overs, by chance of timing.
+/// The arcade can take held buttons for credits as a game ends.
 #[test]
 #[ignore = "needs roms/galaga.zip"]
 fn no_credits_appear_when_a_game_ends() {
-    let _alone = alone();
     let mut game = Game::new(&roms(), 0, 0);
     for round in 0..40 {
         start(&mut game, 1);
@@ -161,7 +121,7 @@ fn no_credits_appear_when_a_game_ends() {
         }
         for _ in 0..30 {
             game.tick(0);
-            assert_eq!((game.peek(0x99B5), game.peek(0x99B8)), (0, 0), "credits after round {round}");
+            assert_eq!(game.world().credits_seen, 0, "credits after round {round}");
         }
     }
 }
@@ -170,7 +130,6 @@ fn no_credits_appear_when_a_game_ends() {
 #[ignore = "needs roms/galaga.zip"]
 fn firing_on_after_a_game_does_not_start_another() {
     use galaga_voxel::{mobile::{Input, Phone}, pad};
-    let _alone = alone();
     let folder = std::env::temp_dir().join("galaga-voxel-test");
     std::fs::create_dir_all(&folder).unwrap();
     let mut phone = Phone::new(&roms(), &folder);
@@ -178,7 +137,7 @@ fn firing_on_after_a_game_does_not_start_another() {
         let mut input = Input::default();
         input.pad.buttons = if fire { pad::A } else { 0 };
         phone.update(&input, 1.0 / 60.0, (828, 1792));
-        (phone.playing(), phone.game().peek(0x99B8))
+        (phone.playing(), phone.game().world().credits_seen)
     };
     for _ in 0..3 {
         step(true);

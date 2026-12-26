@@ -24,7 +24,8 @@ starfield, fly in first or third person, or play it the original way. Bring your
 - **Controllers** on Windows, Linux and iPhone, and touch controls on iPhone
 - **In-game menu** for the view, volume, lives, difficulty and more
 
-Built on [monkeyx-net/galaga](https://github.com/monkeyx-net/galaga), which translated the arcade game to C.
+The game is written in Rust and runs without an emulator. It is checked tick by tick against the arcade's program, using
+[monkeyx-net/galaga](https://github.com/monkeyx-net/galaga)'s translation of it to C.
 
 ---
 
@@ -125,8 +126,8 @@ The on-screen buttons hide while you use a controller.
 
 ## Building
 
-`cargo build --locked --release` needs Rust and a C compiler (Visual Studio Build Tools on Windows). The 3D views need
-a graphics card with OpenGL 3.3.
+`cargo build --locked --release` needs only Rust (and on Windows, Visual Studio Build Tools). The 3D views need a graphics
+card with OpenGL 3.3.
 
 - **Linux:** on Ubuntu 22.04, or in its container, run `sudo linux/build.sh packages` once and then `linux/build.sh`.
   It makes `target/linux/galaga-linux-x86_64.AppImage`.
@@ -137,20 +138,22 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the tests.
 
 | File | Description |
 | :--- | :--- |
-| [`core/`](core) | The arcade game in C, and a small interface for Rust |
 | [`src/main.rs`](src/main.rs) | Window, keyboard and controller input, and the game's main loop |
-| [`src/game.rs`](src/game.rs) | Running the core: ticks, sprites, sound, scores and switches |
+| [`src/native/`](src/native) | The game: ship, enemies, scores, demo, tunes and picture |
+| [`src/game.rs`](src/game.rs) | What the rest of the program sees of the game |
 | [`src/scene.rs`](src/scene.rs) | What the 3D views show, and their cameras |
 | [`src/sculpt.rs`](src/sculpt.rs), [`src/voxel.rs`](src/voxel.rs) | Detailed ships and enemies, and models made from the game's pictures |
 | [`src/gpu.rs`](src/gpu.rs) | Drawing on the graphics card |
 | [`src/menu.rs`](src/menu.rs) | In-game menu for keyboard, controller and touch |
 | [`src/linux.rs`](src/linux.rs), [`src/sdl.rs`](src/sdl.rs), [`linux/`](linux) | Linux graphics, full screen, sound and controllers, and the AppImage |
 | [`src/mobile.rs`](src/mobile.rs), [`src/ios.rs`](src/ios.rs), [`ios/`](ios) | iPhone app |
+| [`core/`](core) | The arcade program in C, only for checking the game against it |
 
 ---
 
 ## License
 
 This project's own code is under the [MIT License](LICENSE); parts come from
-[digdug-voxel](https://github.com/KevoBato/digdug-voxel). The game core in [`core/`](core) is from
+[digdug-voxel](https://github.com/KevoBato/digdug-voxel). The game in `src/native` was
+worked out from the arcade's program with the help of the C code in [`core/`](core), which is only built for tests and is from
 [monkeyx-net/galaga](https://github.com/monkeyx-net/galaga), under the [Apache License 2.0](core/LICENSE).

@@ -207,7 +207,7 @@ mod windows {
         }
 
         fn search_due(&mut self) -> bool {
-            let due = self.searched.map_or(true, |t| t.elapsed() >= SEARCH_EVERY);
+            let due = self.searched.is_none_or(|t| t.elapsed() >= SEARCH_EVERY);
             if due {
                 self.searched = Some(Instant::now());
             }

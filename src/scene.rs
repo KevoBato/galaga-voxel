@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
+use crate::native;
 use crate::game::{Game, H, W};
 use crate::sculpt::{self, Kind};
 use crate::settings::View;
@@ -92,10 +93,9 @@ struct Sprite {
 
 impl Sprite {
     fn read(game: &Game, slot: usize) -> Option<Self> {
-        let at = |base: u16| game.peek(base + 2 * slot as u16);
-        let (code, colour, flags) = (at(0x8B80) & 0x7F, at(0x8B81) & 0x3F, at(0x9B80));
-        let x = f32::from(at(0x9380)) - 17.0;
-        let y = f32::from(at(0x9381)) + 256.0 * f32::from(at(0x9B81) & 1) - 40.0;
+        let native::Sprite { code, colour, x, y, flags } = game.sprites()[slot];
+        let (code, colour) = (code & 0x7F, colour & 0x3F);
+        let (x, y) = (f32::from(x) - 17.0, f32::from(y) - 40.0);
         let (tall, wide) = (flags & 4 != 0, flags & 8 != 0);
         let (w, h) = (if wide { 32.0 } else { 16.0 }, if tall { 32.0 } else { 16.0 });
         let inside = |from: f32, long: f32, edge: usize| (from + long).min(edge as f32) - from.max(0.0);
@@ -103,8 +103,7 @@ impl Sprite {
         if shown <= 0.0 {
             return None;
         }
-        let round = game.turned();
-        let flip = ((flags & 2 != 0) != round, (flags & 1 != 0) != round);
+        let flip = (flags & 2 != 0, flags & 1 != 0);
         let (code, turn) = upright(code, flip);
         let flip = if turn.is_some() { (false, false) } else { flip };
         let at = (x + w / 2.0, y + h / 2.0);
@@ -448,8 +447,8 @@ impl Scene {
 
         self.scroll.0 = self.scroll.1;
         let origin = game.stars();
-        if let (Some(a), Some(b)) = (self.star_origin, origin) {
-            let by = (b - a + 32_767).rem_euclid(65_535) - 32_767;
+        if let Some(before) = self.star_origin {
+            let by = (origin - before + 32_767).rem_euclid(65_535) - 32_767;
             if by.abs() < 16 {
                 // Faster when flying through them.
                 self.scroll.1 += by as f32 * (1.0 + 2.0 * self.ride.1);
@@ -460,8 +459,8 @@ impl Scene {
             let turn = SPACE_Y.copysign(self.scroll.0);
             self.scroll = (self.scroll.0 - turn, self.scroll.1 - turn);
         }
-        self.star_origin = origin;
-        self.star_light += (f32::from(u8::from(origin.is_some())) - self.star_light) * 0.08;
+        self.star_origin = Some(origin);
+        self.star_light += (1.0 - self.star_light) * 0.08;
 
         // The camera drifts a little with the ship.
         self.sway.0 = self.sway.1;
@@ -500,17 +499,7 @@ impl Scene {
     }
 
     fn read_tiles(&mut self, game: &Game) {
-        let tiles: Vec<(u8, u8)> = (0..36 * 28)
-            .map(|i| {
-                let (x, y) = if game.turned() { (27 - i % 28, 35 - i / 28) } else { (i % 28, i / 28) };
-                let at = match y {
-                    0..=1 => 0x3C0 + y * 0x20 + 29 - x,
-                    34.. => (y - 34) * 0x20 + 29 - x,
-                    _ => 0x40 + (27 - x) * 32 + y - 2,
-                } as u16;
-                (game.peek(0x8000 + at), game.peek(0x8400 + at) & 0x3F)
-            })
-            .collect();
+        let tiles: Vec<(u8, u8)> = (0..36 * 28).map(|i| game.cell(i % 28, i / 28)).collect();
         if tiles == self.tiles {
             return;
         }
@@ -518,10 +507,7 @@ impl Scene {
         let mut bars = vec![0; W * BAR * 2];
         for (i, (code, colour)) in tiles.iter().copied().enumerate().filter(|t| t.1 .0 != BLANK) {
             let (x, y) = (i % 28 * 8, i / 28 * 8);
-            let mut picture = game.tile_picture(code, colour);
-            if game.turned() {
-                picture.reverse();
-            }
+            let picture = game.tile_picture(code, colour);
             if (BAR..H - BAR).contains(&y) {
                 let to = if BEAM.contains(&code) { &mut beam } else { &mut text };
                 voxel::add(to, &picture, (8, 8), [x as f32, y as f32, 0.0], Form::Flat);
@@ -655,7 +641,7 @@ impl Scene {
                 continue;
             }
             // Each set is dark for a quarter of the time, as in the arcade.
-            let dark = (self.ticks / 32 + u32::from(star.set)) % 4 == 0;
+            let dark = (self.ticks / 32 + u32::from(star.set)).is_multiple_of(4);
             let fade = 1.1 + star.at[2] / 1300.0;
             let fade = fade + ((1.1 - far / 1500.0).max(0.15) - fade) * ride;
             let light = self.star_light * if dark { 0.2 } else { 1.0 } * fade;

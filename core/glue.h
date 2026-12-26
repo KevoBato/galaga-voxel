@@ -36,4 +36,13 @@ uint8_t gx_latch(const Gx *x, int n);
 int gx_star_origin(const Gx *x);
 /* The ROM address reached that the core lacks, or 0. */
 uint16_t gx_unported(const Gx *x);
+/* One routine at a time, to compare with src/native (see glue.c). */
+void gx_still(Gx *x);
+void gx_rolls(Gx *x, const uint8_t *all, int count);
+void gx_begin(Gx *x, int c);
+int gx_next(Gx *x, int c);
+int gx_onward(Gx *x);
+int gx_panel(Gx *x, uint8_t credits, uint8_t one, uint8_t two);
+int gx_sound_step(Gx *x);
+uint8_t gx_voice(const Gx *x, int reg);
 #endif

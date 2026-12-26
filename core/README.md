@@ -1,4 +1,7 @@
-# The game core
+# The arcade program in C
+
+The game in `src/native` doesn't use this. It is compiled only with `--features check`, to compare the
+two (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
 
 `sim/`, `emu/`, `gfx/` and `assets/rom.h` are files from
 [monkeyx-net/galaga](https://github.com/monkeyx-net/galaga) at commit

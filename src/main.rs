@@ -254,7 +254,7 @@ fn run(
             window.set_cursor_visibility(!settings.fullscreen);
         }
         if (settings.lives, settings.difficulty) != (before.lives, before.difficulty) {
-            game.set_switches(settings.lives, settings.difficulty);
+            game.set_options(settings.lives, settings.difficulty);
         }
         if *settings != saved && !menu.is_open() {
             save(settings_file, settings.to_text().as_bytes());

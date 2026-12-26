@@ -9,6 +9,7 @@ pub mod ios;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod menu;
+pub mod native;
 pub mod mobile;
 pub mod pad;
 pub mod png;
