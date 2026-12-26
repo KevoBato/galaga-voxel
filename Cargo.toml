@@ -1,0 +1,32 @@
+[package]
+name = "galaga-voxel"
+version = "0.1.0"
+edition = "2021"
+description = "Unofficial Galaga for modern screens, playing from your own ROM set"
+license = "MIT AND Apache-2.0"
+publish = false
+
+[dependencies]
+minifb = "0.27"
+
+[build-dependencies]
+cc = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media",
+    "Win32_Media_Audio",
+    "Win32_Media_Multimedia",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# The core is far too slow for play without optimization.
+[profile.dev]
+opt-level = 2

@@ -1,0 +1,7 @@
+/target/
+# Copyrighted arcade ROMs and pictures made from them
+/roms/
+*.zip
+*.7z
+/screenshots/
+/galaga-settings.txt

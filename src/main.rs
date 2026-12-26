@@ -1,0 +1,213 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod ask;
+
+use std::path::Path;
+use std::time::Instant;
+
+use galaga_voxel::audio::Audio;
+use galaga_voxel::display::{monitor_size, set_fullscreen, Scaler};
+use galaga_voxel::frame_clock::{FrameCap, FrameClock};
+use galaga_voxel::game::{self, Game, Starter, H, SCORES, W};
+use galaga_voxel::menu::{self, Action, Menu, Presses};
+use galaga_voxel::pad::{self, PadState, Pads};
+use galaga_voxel::rom::{self, Roms};
+use galaga_voxel::settings::{self, save, Settings};
+use minifb::{Key, KeyRepeat, ScaleMode, Window, WindowOptions};
+
+/// Ticks a changed score table must rest before it is saved.
+const SCORES_REST: u32 = 120;
+
+/// The menu keys held on the keyboard and controller.
+fn menu_keys(window: &Window, pad: &PadState, dead_zone: f32) -> u32 {
+    let key = |keys: &[Key]| keys.iter().any(|k| window.is_key_down(*k));
+    let (x, y) = (pad.sideways(dead_zone), pad.upward(dead_zone));
+    [
+        (key(&[Key::Up, Key::W]) || y > 0, menu::UP),
+        (key(&[Key::Down, Key::S]) || y < 0, menu::DOWN),
+        (key(&[Key::Left, Key::A]) || x < 0, menu::LEFT),
+        (key(&[Key::Right, Key::D]) || x > 0, menu::RIGHT),
+        (key(&[Key::Enter, Key::Space]) || pad.held(pad::A), menu::CHOOSE),
+        (key(&[Key::Backspace]) || pad.held(pad::B), menu::BACK),
+        (key(&[Key::Escape]) || pad.held(pad::BACK), menu::TOGGLE),
+    ]
+    .into_iter()
+    .filter(|k| k.0)
+    .map(|k| k.1)
+    .sum()
+}
+
+/// The cabinet's buttons held on the keyboard and controller.
+fn game_buttons(window: &Window, pad: &PadState, dead_zone: f32) -> u8 {
+    let key = |keys: &[Key]| keys.iter().any(|k| window.is_key_down(*k));
+    let x = pad.sideways(dead_zone);
+    [
+        (key(&[Key::Left, Key::A]) || x < 0, game::LEFT),
+        (key(&[Key::Right, Key::D]) || x > 0, game::RIGHT),
+        (key(&[Key::Space, Key::Z, Key::LeftCtrl]) || pad.held(pad::A | pad::X | pad::RT), game::FIRE),
+        (key(&[Key::Key5, Key::C]), game::COIN),
+        (key(&[Key::Key1, Key::Enter]), game::START1),
+        (key(&[Key::Key2]), game::START2),
+    ]
+    .into_iter()
+    .filter(|k| k.0)
+    .map(|k| k.1)
+    .sum()
+}
+
+fn load_roms() -> Roms {
+    rom::find().or_else(|why| ask::for_zip(why).ok_or(())).unwrap_or_else(|()| std::process::exit(1))
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Before any window, so Windows doesn't rescale them.
+    let monitor = monitor_size();
+    let roms = load_roms();
+    let home = rom::home();
+    let (settings_file, scores_file) = (home.join(settings::FILE), home.join(settings::SCORES_FILE));
+    let mut settings = Settings::load(&settings_file);
+    settings.fullscreen |= args.iter().any(|a| a == "--fullscreen");
+    let mut game = Game::new(&roms, settings.lives, settings.difficulty);
+    if let Ok(table) = std::fs::read(&scores_file) {
+        game.set_scores(&table);
+    }
+
+    // The largest whole multiple that leaves room around it.
+    let times = (monitor.1 * 9 / 10 / H).min(monitor.0 * 9 / 10 / W).max(1);
+    let (w, h) = (W * times, H * times);
+    let options = WindowOptions { resize: true, scale_mode: ScaleMode::Stretch, ..WindowOptions::default() };
+    let mut window = Window::new("Galaga", w, h, options).expect("Could not open a window");
+    window.set_position((monitor.0.saturating_sub(w) / 2) as isize, (monitor.1.saturating_sub(h) / 3) as isize);
+    // FrameClock keeps the time.
+    window.set_target_fps(0);
+    let mut windowed = None;
+    if settings.fullscreen {
+        set_fullscreen(window.get_window_handle().cast(), true, &mut windowed);
+        window.set_cursor_visibility(false);
+    }
+    run(&mut window, &mut game, &mut settings, windowed, &settings_file, &scores_file, &args);
+}
+
+fn run(
+    window: &mut Window, game: &mut Game, settings: &mut Settings,
+    mut windowed: Option<galaga_voxel::display::Windowed>, settings_file: &Path, scores_file: &Path, args: &[String],
+) {
+    let audio = Audio::new();
+    let pads = Pads::new();
+    let mut clock = FrameClock::new(FrameCap::Fps(240.0), Instant::now());
+    let (mut menu, mut presses) = (Menu::default(), Presses::default());
+    let mut starter: Option<Starter> = None;
+    let mut last_pad = PadState::default();
+    let mut scaler = Scaler::default();
+    let mut saved = settings.clone();
+    let mut table: [u8; SCORES] = game.scores();
+    let mut table_rest = 0;
+    // Keys that closed the menu must be let go before they reach the game.
+    let mut wait_for_release = false;
+    let mut last_frame = Instant::now();
+    let mut last_size = (0, 0);
+    // `--test-window N` closes by itself after N drawn pictures.
+    let test = args.iter().position(|a| a == "--test-window").and_then(|i| args.get(i + 1)?.parse::<u32>().ok());
+    let mut drawn = 0;
+
+    while window.is_open() && test.is_none_or(|n| drawn < n) {
+        let dt = last_frame.elapsed().as_secs_f32();
+        last_frame = Instant::now();
+        // Controllers report to every program, so listen only when in front.
+        let pad = if window.is_active() { pads.state() } else { PadState::default() };
+        let dead_zone = settings.dead_zone as f32 / 100.0;
+        let (was_open, playing, before) = (menu.is_open(), game.playing(), settings.clone());
+
+        let mut pressed = presses.of(menu_keys(window, &pad, dead_zone), dt);
+        if pad.held(pad::START) && !last_pad.held(pad::START) {
+            if was_open || playing {
+                pressed |= menu::TOGGLE;
+            } else if starter.is_none() {
+                starter = Some(Starter::new(1));
+            }
+        }
+        // Pause if the controller is unplugged or its battery dies.
+        if last_pad.kind.is_some() && pads.state().kind.is_none() && playing && !was_open {
+            menu.open();
+        }
+        match menu.press(pressed, settings, playing) {
+            Some(Action::NewGame(players)) => {
+                game.restart();
+                starter = Some(Starter::new(players));
+            }
+            Some(Action::Quit) => break,
+            None => {}
+        }
+        if window.is_key_pressed(Key::F11, KeyRepeat::No) {
+            settings.fullscreen = !settings.fullscreen;
+        }
+        if settings.fullscreen != before.fullscreen {
+            set_fullscreen(window.get_window_handle().cast(), settings.fullscreen, &mut windowed);
+            window.set_cursor_visibility(!settings.fullscreen);
+        }
+        if (settings.lives, settings.difficulty) != (before.lives, before.difficulty) {
+            game.set_switches(settings.lives, settings.difficulty);
+        }
+        if *settings != saved && !menu.is_open() {
+            save(settings_file, settings.to_text().as_bytes());
+            saved = settings.clone();
+        }
+        // The machine reads its switches only when switched on.
+        if game.is_stale() && !menu.is_open() && !game.playing() {
+            game.restart();
+        }
+        audio.set_volume(settings.volume, menu.is_open());
+        wait_for_release |= was_open && !menu.is_open();
+
+        let mut buttons = game_buttons(window, &pad, dead_zone);
+        if wait_for_release {
+            wait_for_release = buttons != 0;
+            buttons = 0;
+        }
+        // The open menu pauses the game; its share of time is dropped.
+        let due = clock.ticks_due(Instant::now());
+        let ticks = if menu.is_open() { 0 } else { due };
+        for _ in 0..ticks {
+            let mut held = buttons;
+            if let Some(start) = &mut starter {
+                match start.step(game.playing()) {
+                    Some(pressing) => held = pressing,
+                    None => starter = None,
+                }
+            }
+            game.tick(held);
+            audio.push(game.sound());
+            let now = game.scores();
+            table_rest = if now == table { 0 } else { table_rest + 1 };
+            if table_rest > SCORES_REST {
+                (table, table_rest) = (now, 0);
+                save(scores_file, &table);
+            }
+        }
+
+        let size = window.get_size();
+        let changed = ticks > 0 || pressed != 0 || was_open != menu.is_open() || size != last_size || pad.kind != last_pad.kind;
+        last_pad = pad;
+        // A minimized window has no size.
+        if changed && size.0 > 0 && size.1 > 0 {
+            last_size = size;
+            let out = scaler.fit(game.picture(), size.0, size.1);
+            menu.draw(settings, pad.kind.map(|k| k.label()), game, out, size.0, size.1);
+            window.update_with_buffer(out, size.0, size.1).expect("Could not draw in the window");
+            drawn += 1;
+        } else {
+            window.update();
+        }
+        clock.wait_for_next_frame();
+    }
+    if test.is_none() {
+        if *settings != saved {
+            save(settings_file, settings.to_text().as_bytes());
+        }
+        let now = game.scores();
+        if now != table {
+            save(scores_file, &now);
+        }
+    }
+}
