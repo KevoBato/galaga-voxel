@@ -5,6 +5,7 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 use crate::game::{Game, H, W};
+use crate::settings::View;
 use crate::voxel::{self, Form, Mesh};
 
 const SLOTS: usize = 64;
@@ -50,14 +51,18 @@ pub struct Frame {
     pub camera: [[f32; 4]; 4],
     pub stars: Vec<Spot>,
     pub solids: Vec<Solid>,
-    /// See-through and shining.
-    pub beam: Arc<Mesh>,
+    /// The tractor beam: see-through and shining.
+    pub beams: Vec<Solid>,
+    /// Where the main light comes from.
+    pub sun: [f32; 3],
     pub lights: Vec<Light>,
     pub glows: Vec<Spot>,
     /// `W` by two bars, 0 where empty: the score, then the ships.
     pub bars: Arc<Vec<u32>>,
     /// Window pixels to each of its pixels.
     pub bar_scale: usize,
+    /// The arcade picture for the radar, and its window pixels to a pixel.
+    pub radar: Option<(Arc<Vec<u32>>, f32)>,
 }
 
 /// One of the machine's 64 sprites, as it is shown.
@@ -106,6 +111,11 @@ impl Sprite {
             0x30..=0x3F | 0x6F => Form::Flat,
             _ => Form::Rounded,
         }
+    }
+
+    /// The player's own ship, in its place and pointing ahead.
+    fn is_flying(&self) -> bool {
+        self.code < 8 && self.colour == 0x09 && self.at.1 > SHIP_Y - 6.0 && self.turn.abs() < 0.2
     }
 
     fn is_shot(&self) -> bool {
@@ -186,7 +196,22 @@ struct Camera {
     /// Across and up: how far the picture is stretched and shifted.
     zoom: [f32; 2],
     shift: [f32; 2],
+    /// Nothing nearer is drawn.
+    near: f32,
 }
+
+/// Where the ship flies, and its front end.
+const SHIP_Y: f32 = 257.0;
+const NOSE_Y: f32 = 249.0;
+/// In first person the ship is shown this far from its place, and smaller,
+/// so its nose shows without hiding much.
+const HOOD: [f32; 3] = [0.0, -19.0, 1.0];
+const HOOD_SIZE: f32 = 0.5;
+/// In the ship's views the field curves up ahead, so far rows show over near
+/// ones: a distance's square times this. First person, then third.
+const CURVE: [f32; 2] = [0.0034, 0.0019];
+/// And enemies stand up from the field this much, to be seen from the front.
+const STAND: [f32; 2] = [1.2, 0.9];
 
 const NEAR: f32 = 20.0;
 const FAR: f32 = 4000.0;
@@ -204,6 +229,7 @@ impl Camera {
             tilt,
             zoom: [1.0 / (SPREAD * aspect), 1.0 / SPREAD],
             shift: [0.0; 2],
+            near: NEAR,
         }
     }
 
@@ -239,14 +265,36 @@ impl Camera {
         nearest(TILTS.into_iter().find(fills).unwrap_or(TILTS[TILTS.len() - 1])).0
     }
 
+    /// A camera level with the field at `eye`, seeing slopes from `low` to
+    /// `high` above its own height.
+    fn level(eye: [f32; 3], (low, high): (f32, f32), aspect: f32) -> Self {
+        // Tall windows see more above and below, not less to the sides.
+        let half = ((high - low) / 2.0).max(0.58 / aspect);
+        let zoom = 1.0 / half;
+        Self { eye, tilt: PI / 2.0, zoom: [zoom / aspect, zoom], shift: [0.0, -(low + high) / 2.0 * zoom], near: 3.0 }
+    }
+
+    /// Part of the way from this camera to another.
+    fn toward(&self, to: &Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        let pair = |a: [f32; 2], b: [f32; 2]| [mix(a[0], b[0]), mix(a[1], b[1])];
+        Self {
+            eye: std::array::from_fn(|k| mix(self.eye[k], to.eye[k])),
+            tilt: mix(self.tilt, to.tilt),
+            zoom: pair(self.zoom, to.zoom),
+            shift: pair(self.shift, to.shift),
+            near: if t > 0.0 { to.near } else { self.near },
+        }
+    }
+
     fn rows(&self) -> [[f32; 4]; 4] {
         let (s, c) = self.tilt.sin_cos();
         let e = self.eye;
         let row = |v: [f32; 3]| [v[0], v[1], v[2], -(v[0] * e[0] + v[1] * e[1] + v[2] * e[2])];
         let (right, up, ahead) = (row([1.0, 0.0, 0.0]), row([0.0, -c, s]), row([0.0, -s, -c]));
         let mix = |a: [f32; 4], k: f32, b: f32| std::array::from_fn(|i| a[i] * k + ahead[i] * b);
-        let mut depth: [f32; 4] = ahead.map(|v| v * (FAR + NEAR) / (FAR - NEAR));
-        depth[3] -= 2.0 * FAR * NEAR / (FAR - NEAR);
+        let mut depth: [f32; 4] = ahead.map(|v| v * (FAR + self.near) / (FAR - self.near));
+        depth[3] -= 2.0 * FAR * self.near / (FAR - self.near);
         [mix(right, self.zoom[0], self.shift[0]), mix(up, self.zoom[1], self.shift[1]), depth, ahead]
     }
 
@@ -277,6 +325,15 @@ pub struct Scene {
     /// How far the camera has moved aside, this tick and the last.
     sway: (f32, f32),
     camera: Option<((usize, usize), Camera)>,
+    /// How far the camera is along from above the field to the ship, and
+    /// from third person to first; this tick and the last.
+    ride: (f32, f32),
+    first: (f32, f32),
+    /// Where the ship's camera is across the field.
+    follow: (f32, f32),
+    /// What is left of a jump, such as to a new ship, being smoothed out.
+    jump: f32,
+    picture: Arc<Vec<u32>>,
 }
 
 impl Default for Scene {
@@ -303,11 +360,21 @@ impl Scene {
             ticks: 0,
             sway: (0.0, 0.0),
             camera: None,
+            ride: (0.0, 0.0),
+            first: (0.0, 0.0),
+            follow: (W as f32 / 2.0, W as f32 / 2.0),
+            jump: 0.0,
+            picture: Arc::new(vec![0; W * H]),
         }
     }
 
     /// Looks at the machine; call after each of its ticks.
-    pub fn tick(&mut self, game: &Game) {
+    pub fn tick(&mut self, game: &mut Game, view: View) {
+        if view.rides() {
+            self.picture = Arc::new(game.picture().to_vec());
+        }
+        let game = &*game;
+        self.move_camera(view, game.playing());
         self.ticks = self.ticks.wrapping_add(1);
         self.before = self.now;
         for slot in 0..SLOTS {
@@ -327,6 +394,7 @@ impl Scene {
             }
             self.now[slot] = new;
         }
+        self.follow_ship();
         self.read_tiles(game);
 
         self.scroll.0 = self.scroll.1;
@@ -334,7 +402,8 @@ impl Scene {
         if let (Some(a), Some(b)) = (self.star_origin, origin) {
             let by = (b - a + 32_767).rem_euclid(65_535) - 32_767;
             if by.abs() < 16 {
-                self.scroll.1 += by as f32;
+                // Faster when flying through them.
+                self.scroll.1 += by as f32 * (1.0 + 2.0 * self.ride.1);
             }
         }
         // Both together, so the count stays small and precise.
@@ -349,6 +418,36 @@ impl Scene {
         self.sway.0 = self.sway.1;
         let ship = self.now[49].filter(|s| s.code < 8 && game.playing()).map_or(0.0, |s| s.at.0 - W as f32 / 2.0);
         self.sway.1 += (ship * 0.22 - self.sway.1) * 0.05;
+    }
+
+    fn move_camera(&mut self, view: View, playing: bool) {
+        let ease = |(_, now): (f32, f32), to: f32| {
+            let next = now + (to - now) * 0.07;
+            (now, if (to - next).abs() < 0.002 { to } else { next })
+        };
+        // Between games there is no ship to go along with.
+        self.ride = ease(self.ride, f32::from(u8::from(view.rides() && playing)));
+        if view.rides() {
+            self.first = ease(self.first, f32::from(u8::from(view == View::First)));
+        }
+    }
+
+    /// Follows the ship, or the middle of a double one, exactly: in first
+    /// person what is dead ahead is what a shot will hit.
+    fn follow_ship(&mut self) {
+        let ships: Vec<f32> = [48, 49].into_iter().filter_map(|i| self.now[i]).filter(Sprite::is_flying).map(|s| s.at.0).collect();
+        self.follow.0 = self.follow.1;
+        if !ships.is_empty() {
+            let to = ships.iter().sum::<f32>() / ships.len() as f32;
+            let by = to - (self.follow.1 - self.jump);
+            if by.abs() > 4.0 {
+                self.jump -= by;
+            }
+            self.follow.1 = to + self.jump;
+        }
+        let less = self.jump * 0.1;
+        self.jump -= less;
+        self.follow.1 -= less;
     }
 
     fn read_tiles(&mut self, game: &Game) {
@@ -390,7 +489,7 @@ impl Scene {
     }
 
     /// The scene `alpha` of the way from the last tick but one to the last.
-    pub fn frame(&mut self, alpha: f32, size: (usize, usize)) -> Frame {
+    pub fn frame(&mut self, alpha: f32, size: (usize, usize), radar: bool) -> Frame {
         let (w, h) = size;
         let bar_scale = (h / H).min(w / W).max(1);
         if self.camera.as_ref().is_none_or(|c| c.0 != size) {
@@ -404,7 +503,31 @@ impl Scene {
         let middle = camera.project([W as f32 / 2.0, H as f32 / 2.0, 0.0])[0];
         camera.shift[0] = -middle;
 
-        let mut solids = vec![Solid { mesh: self.text.clone(), at: [0.0, 0.0, -1.0], axes: IDENTITY }];
+        let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+        let ride = smooth(between(self.ride.0, self.ride.1));
+        let first = smooth(between(self.first.0, self.first.1));
+        let either = |pair: [f32; 2]| pair[1] + (pair[0] - pair[1]) * first;
+        let follow = between(self.follow.0, self.follow.1);
+        if ride > 0.0 {
+            let aspect = w as f32 / h as f32;
+            let behind = W as f32 / 2.0 + (follow - W as f32 / 2.0) * 0.9;
+            let third = Camera::level([behind, SHIP_Y + 88.0, 52.0], (-0.78, 0.36), aspect);
+            let inside = Camera::level([follow, SHIP_Y + 2.0, 6.0], (-0.36, 0.98), aspect);
+            camera = camera.toward(&third.toward(&inside, first), ride);
+        }
+        let curve = either(CURVE) * ride;
+        // How high the field is, and how steep.
+        let lift = |y: f32| curve * (NOSE_Y - y).max(0.0).powi(2);
+        let steep = |y: f32| (2.0 * curve * (NOSE_Y - y).max(0.0)).atan();
+
+        // Messages stand up ahead of the ship.
+        let sign = stood(IDENTITY, ride * PI / 2.0);
+        let (middle, place) = ([W as f32 / 2.0, 150.0], [follow, 90.0, either([62.0, 34.0])]);
+        let at = std::array::from_fn(|k| {
+            let from = if k < 2 { middle[k] } else { -1.0 };
+            from + (place[k] - from) * ride - sign[0][k] * middle[0] - sign[1][k] * middle[1]
+        });
+        let mut solids = vec![Solid { mesh: self.text.clone(), at, axes: sign }];
         let (mut lights, mut glows) = (Vec::new(), Vec::new());
         let pixels = |p: [f32; 3]| {
             let [x, y, far] = camera.project(p);
@@ -412,22 +535,36 @@ impl Scene {
             ((x + 1.0) * w as f32 / 2.0, (1.0 - y) * h as f32 / 2.0, scale, far)
         };
         let mut glow = |at: [f32; 3], radius: f32, rgb: [f32; 3], strength: f32| {
-            let (x, y, scale, _) = pixels(at);
+            let (x, y, scale, far) = pixels(at);
+            if far < 6.0 {
+                return;
+            }
             glows.push(Spot { x, y, half: radius * scale, rgba: [rgb[0], rgb[1], rgb[2], strength] });
         };
         for (slot, s) in self.now.iter().enumerate() {
             let Some(s) = s else { continue };
             let old = self.before[slot].filter(|old| s.follows(old)).unwrap_or(*s);
             // A hair apart, so sides that touch don't flicker.
-            let at = [between(old.at.0, s.at.0), between(old.at.1, s.at.1), slot as f32 * 0.013];
+            let mut at = [between(old.at.0, s.at.0), between(old.at.1, s.at.1), slot as f32 * 0.013];
+            at[2] += lift(at[1]);
             let turn = old.turn + turned_by(old.turn, s.turn) * alpha;
-            let axes = axes(turn, between(old.lean, s.lean), s.flip, between(old.size, s.size));
+            let hood = if s.is_flying() { ride * first } else { 0.0 };
+            let lean = between(old.lean, s.lean) * (1.0 - 0.6 * hood);
+            let size = between(old.size, s.size) * (1.0 - (1.0 - HOOD_SIZE) * hood);
+            let mut axes = axes(turn, lean, s.flip, size);
+            if s.is_flying() {
+                at = std::array::from_fn(|k| at[k] + HOOD[k] * hood);
+            } else if s.is_shot() {
+                axes = stood(axes, steep(at[1]));
+            } else {
+                axes = stood(axes, either(STAND) * ride);
+            }
             solids.push(Solid { mesh: self.models[&(s.code, s.colour, s.tall, s.wide)].clone(), at, axes });
             let flicker = 1.0 + 0.12 * (self.ticks as f32 * 1.7 + slot as f32).sin();
             if s.is_shot() {
                 let rgb = if s.colour == 0x09 { [0.35, 0.65, 1.0] } else { [1.0, 0.4, 0.3] };
                 glow(at, 8.0, rgb, 0.55);
-                lights.push(Light { at: [at[0], at[1], 5.0], radius: 26.0, rgb: rgb.map(|v| v * 0.7) });
+                lights.push(Light { at: [at[0], at[1], at[2] + 5.0], radius: 26.0, rgb: rgb.map(|v| v * 0.7) });
             } else if s.form() == Form::Burst {
                 let (reach, rgb) = match s.code {
                     0x20..=0x2F => (46.0, [0.6, 0.8, 1.0]),
@@ -438,11 +575,18 @@ impl Scene {
                     _ => (30.0, [0.3, 0.15, 0.1]),
                 };
                 glow(at, reach, rgb, 0.5 * flicker);
-                lights.push(Light { at: [at[0], at[1], 8.0], radius: reach * 2.2, rgb: rgb.map(|v| v * 1.3) });
-            } else if s.code < 8 {
+                lights.push(Light { at: [at[0], at[1], at[2] + 8.0], radius: reach * 2.2, rgb: rgb.map(|v| v * 1.3) });
+            } else if s.code < 8 && !(s.is_flying() && ride * first > 0.5) {
                 // The engine.
                 let tail = std::array::from_fn(|k| at[k] + axes[1][k] * 8.0);
                 glow(tail, 6.0 * flicker, [0.4, 0.6, 1.0], 0.6 * s.size);
+            }
+        }
+        if ride * first > 0.0 {
+            // Where shots will go.
+            for step in 0..24 {
+                let y = NOSE_Y - 22.0 - step as f32 * 9.0;
+                glow([follow, y, lift(y)], 1.6, [0.3, 0.8, 1.0], 0.5 * ride * first);
             }
         }
         lights.sort_by(|a, b| b.radius.total_cmp(&a.radius));
@@ -452,18 +596,30 @@ impl Scene {
         let mut stars = Vec::with_capacity(STARS);
         for star in &self.stars {
             let y = (star.at[1] + scroll).rem_euclid(SPACE_Y) - SPACE_Y * 0.62;
-            let (x, y, scale, far) = pixels([star.at[0] + W as f32 / 2.0, y, star.at[2]]);
+            // Around the ship they are above as well as below.
+            let around = (star.at[2] + 480.0) * 1.5;
+            let z = star.at[2] + (around + 40.0f32.copysign(around) - star.at[2]) * ride;
+            let (x, y, scale, far) = pixels([star.at[0] + W as f32 / 2.0, y, z]);
             let half = (star.half * scale).max(0.6);
-            if far < NEAR || x < -half || y < -half || x > w as f32 + half || y > h as f32 + half {
+            if far < 12.0 || x < -half || y < -half || x > w as f32 + half || y > h as f32 + half {
                 continue;
             }
             // Each set is dark for a quarter of the time, as in the arcade.
             let dark = (self.ticks / 32 + u32::from(star.set)) % 4 == 0;
-            let light = self.star_light * if dark { 0.2 } else { 1.0 } * (1.1 + star.at[2] / 1300.0);
+            let fade = 1.1 + star.at[2] / 1300.0;
+            let fade = fade + ((1.1 - far / 1500.0).max(0.15) - fade) * ride;
+            let light = self.star_light * if dark { 0.2 } else { 1.0 } * fade;
             stars.push(Spot { x, y, half, rgba: [star.rgb[0], star.rgb[1], star.rgb[2], light] });
         }
-        let camera = camera.rows();
-        Frame { size, camera, stars, solids, beam: self.beam.clone(), lights, glows, bars: self.bars.clone(), bar_scale }
+        // Seen from the side the beam needs some height.
+        let layers = if ride > 0.0 { vec![-6.0, 0.0, 6.0] } else { vec![-4.0] };
+        let beams = layers.into_iter().map(|z| Solid { mesh: self.beam.clone(), at: [0.0, 0.0, z], axes: IDENTITY }).collect();
+        // From behind the enemies, or from behind the camera.
+        let sun = [-0.45, -0.5 + 1.1 * ride, 0.75];
+        let radar_scale = (h as f32 * 0.36 / H as f32).min(w as f32 * 0.3 / W as f32);
+        let radar = (radar && ride > 0.5).then(|| (self.picture.clone(), radar_scale));
+        let (camera, bars) = (camera.rows(), self.bars.clone());
+        Frame { size, camera, stars, solids, beams, sun, lights, glows, bars, bar_scale, radar }
     }
 }
 
@@ -474,6 +630,12 @@ fn axes(turn: f32, lean: f32, flip: (bool, bool), size: f32) -> [[f32; 3]; 3] {
     let ((s, c), (ls, lc)) = (turn.sin_cos(), lean.sin_cos());
     let (fx, fy) = (if flip.0 { -size } else { size }, if flip.1 { -size } else { size });
     [[c * lc * fx, s * lc * fx, -ls * fx], [-s * fy, c * fy, 0.0], [c * ls * size, s * ls * size, lc * size]]
+}
+
+/// Tips something lying on the field up toward the near end of it.
+fn stood(axes: [[f32; 3]; 3], by: f32) -> [[f32; 3]; 3] {
+    let (s, c) = by.sin_cos();
+    axes.map(|[x, y, z]| [x, y * c + z * s, z * c - y * s])
 }
 
 fn make_model(game: &Game, s: &Sprite) -> Mesh {
@@ -516,6 +678,44 @@ mod tests {
         let nose = |turn: f32| axes(turn, 0.0, (false, false), 1.0)[1].map(|v| -v);
         assert!((nose(0.0)[1] + 1.0).abs() < 1e-5);
         assert!((nose(PI / 2.0)[0] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn standing_enemies_face_the_ship() {
+        let up = stood(IDENTITY, PI / 2.0);
+        // The front looks down the field, and the top is up.
+        assert!((up[2][1] - 1.0).abs() < 1e-5 && (up[1][2] + 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn dead_ahead_is_the_middle_of_first_person() {
+        let cam = Camera::level([60.0, SHIP_Y, 6.0], (-0.36, 0.98), 16.0 / 9.0);
+        let [near, far] = [240.0, 30.0].map(|y| cam.project([60.0, y, 0.0]));
+        assert!(near[0].abs() < 1e-5 && far[0].abs() < 1e-5);
+        assert!(cam.project([80.0, 100.0, 0.0])[0] > 0.0, "right is right");
+        // What is far shows higher than what is near.
+        assert!(near[1] < far[1]);
+    }
+
+    #[test]
+    fn the_ships_camera_smooths_jumps_but_not_steering() {
+        let mut scene = Scene::new();
+        let ship = |x: f32| Sprite {
+            code: 6, colour: 9, tall: false, wide: false, flip: (false, false), at: (x, SHIP_Y), turn: 0.0, lean: 0.0, size: 1.0,
+        };
+        scene.now[49] = Some(ship(112.0));
+        for step in 0..40 {
+            let x = 112.0 + step as f32 * 1.5;
+            scene.now[49] = Some(ship(x));
+            scene.follow_ship();
+            assert!((scene.follow.1 - x).abs() < 0.01);
+        }
+        scene.now[49] = Some(ship(30.0));
+        for _ in 0..90 {
+            scene.follow_ship();
+            assert!((scene.follow.1 - scene.follow.0).abs() < 16.0);
+        }
+        assert!((scene.follow.1 - 30.0).abs() < 0.1);
     }
 
     #[test]

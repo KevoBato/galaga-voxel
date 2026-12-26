@@ -2,8 +2,8 @@
 
 *An unofficial fan project, not affiliated with or endorsed by Bandai Namco.*
 
-Galaga (1981) on Windows, from your own `galaga.zip`. It has the classic arcade view and
-a voxel view, with every ship a solid model in a 3D starfield. Chase and cockpit views are planned.
+Galaga (1981) on Windows, from your own `galaga.zip`. It has the classic arcade view,
+a voxel view with every ship a solid model in a 3D starfield, and first and third person views.
 
 No ROM data is included. You need the MAME set `galaga` (Namco rev. B). Put `galaga.zip` beside the
 program or in a `roms` folder there, or choose it when the game asks.
@@ -17,13 +17,14 @@ program or in a `roms` folder there, or choose it when the game asks.
 | Start | 1 or 2 (after a coin) | Start (puts the coin in for you) |
 | Coin | 5 or C | |
 | Menu, which pauses the game | Esc | Back, or Start in a game |
-| View | F1 classic, F3 voxel | LB / RB |
+| View | F1 classic, F3 voxel, F4 first person, F6 third person | LB / RB |
+| Radar, in first and third person | M | Y |
 | Full screen | F11 | |
 
 **New Game** in the menu also puts the coins in. Lives and difficulty change with the next game, because
 the arcade machine reads them when it is switched on. Settings and high scores are kept beside the program.
 
-The voxel view needs a graphics card with OpenGL 3.3. Its models are made from your ROM's own pictures.
+The 3D views need a graphics card with OpenGL 3.3. Its models are made from your ROM's own pictures.
 
 ## Building
 

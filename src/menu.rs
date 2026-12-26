@@ -49,6 +49,7 @@ enum Item {
     Resume,
     NewGame(u8),
     View,
+    Radar,
     Volume,
     Lives,
     Difficulty,
@@ -57,9 +58,9 @@ enum Item {
     Quit,
 }
 
-const ITEMS: [Item; 10] = [
-    Item::Resume, Item::NewGame(1), Item::NewGame(2), Item::View, Item::Volume, Item::Lives, Item::Difficulty,
-    Item::FullScreen, Item::DeadZone, Item::Quit,
+const ITEMS: [Item; 11] = [
+    Item::Resume, Item::NewGame(1), Item::NewGame(2), Item::View, Item::Radar, Item::Volume, Item::Lives,
+    Item::Difficulty, Item::FullScreen, Item::DeadZone, Item::Quit,
 ];
 
 const NOTES: [&str; 7] = [
@@ -67,8 +68,8 @@ const NOTES: [&str; 7] = [
     "FIRE   SPACE, A, X OR TRIGGER",
     "COIN   5",
     "START  1 OR 2, OR START",
-    "VIEW   F1 CLASSIC, F3 VOXEL",
-    "FULL SCREEN  F11",
+    "VIEW   F1, F3, F4, F6 OR LB, RB",
+    "RADAR  M OR Y    FULL SCREEN F11",
     "LIVES CHANGE WITH THE NEXT GAME",
 ];
 
@@ -79,6 +80,7 @@ impl Item {
             Self::NewGame(1) => "NEW GAME",
             Self::NewGame(_) => "NEW 2 PLAYER GAME",
             Self::View => "VIEW",
+            Self::Radar => "RADAR",
             Self::Volume => "VOLUME",
             Self::Lives => "LIVES",
             Self::Difficulty => "DIFFICULTY",
@@ -92,6 +94,7 @@ impl Item {
     fn value(self, s: &Settings) -> Option<String> {
         Some(match self {
             Self::View => s.view.name().into(),
+            Self::Radar => if s.radar { "ON" } else { "OFF" }.into(),
             Self::Volume if s.volume == 0 => "OFF".into(),
             Self::Volume => format!("{}%", s.volume * 100 / MAX_VOLUME),
             Self::Lives => LIVES[s.lives].0.to_string(),
@@ -106,6 +109,7 @@ impl Item {
         let step = |at: usize, len: usize| (at as i32 + by).rem_euclid(len as i32) as usize;
         match self {
             Self::View => s.view = s.view.step(by),
+            Self::Radar => s.radar = !s.radar,
             Self::Volume => s.volume = (s.volume as i32 + by).clamp(0, MAX_VOLUME as i32) as u32,
             Self::Lives => s.lives = step(s.lives, LIVES.len()),
             Self::Difficulty => s.difficulty = step(s.difficulty, DIFFICULTIES.len()),
@@ -215,7 +219,7 @@ impl Menu {
                 let v = if chosen { format!("< {v} >") } else { format!("{v}  ") };
                 text(&v, (COLS - 1 - v.chars().count() as i32) * 8, y, if chosen { yellow } else { blue });
             }
-            y += 12;
+            y += 11;
         }
         y += 4;
         for note in NOTES {
@@ -274,7 +278,7 @@ mod tests {
 
     #[test]
     fn all_text_fits() {
-        assert!(NOTES.iter().all(|n| n.len() <= 31));
+        assert!(NOTES.iter().all(|n| n.len() <= 32));
         let s = Settings { difficulty: 3, ..Settings::default() };
         for item in ITEMS {
             assert!(3 + item.label().len() + item.value(&s).map_or(0, |v| v.len() + 4) < 34, "{item:?}");

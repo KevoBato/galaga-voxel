@@ -70,8 +70,10 @@ fn main() {
     let (settings_file, scores_file) = (home.join(settings::FILE), home.join(settings::SCORES_FILE));
     let mut settings = Settings::load(&settings_file);
     settings.fullscreen |= args.iter().any(|a| a == "--fullscreen");
-    if args.iter().any(|a| a == "--voxel") {
-        settings.view = View::Voxel;
+    for (flag, view) in [("--voxel", View::Voxel), ("--first", View::First), ("--third", View::Third)] {
+        if args.iter().any(|a| a == flag) {
+            settings.view = view;
+        }
     }
     let mut game = Game::new(&roms, settings.lives, settings.difficulty);
     if let Ok(table) = std::fs::read(&scores_file) {
@@ -100,16 +102,21 @@ fn main() {
     run(&mut window, gpu.as_mut(), &mut game, &mut settings, windowed, &settings_file, &scores_file, &args);
 }
 
-/// `--shots FOLDER WIDTH HEIGHT TICK... [menu]` plays by itself from the start of a
-/// game and saves the voxel view at those ticks, for checking how it looks.
+/// `--shots FOLDER WIDTH HEIGHT TICK... [first|third] [menu]` plays by itself from the start of a
+/// game and saves the view at those ticks, for checking how it looks.
 fn shots(args: &[String], game: &mut Game, gpu: &mut Gpu) {
     let number = |i: usize| args[i].parse::<usize>().expect("a number");
     let (w, h) = (number(1), number(2));
+    let view = match args.iter().map(|a| a.as_str()).find(|a| ["first", "third"].contains(a)) {
+        Some("first") => View::First,
+        Some(_) => View::Third,
+        None => View::Voxel,
+    };
     let mut scene = Scene::new();
     let mut starter = Starter::new(1);
     while let Some(held) = starter.step(game.playing()) {
         game.tick(held);
-        scene.tick(game);
+        scene.tick(game, view);
     }
     let ticks: Vec<usize> = args[3..].iter().filter_map(|a| a.parse().ok()).collect();
     let last = ticks.iter().copied().max().unwrap_or(0);
@@ -117,9 +124,9 @@ fn shots(args: &[String], game: &mut Game, gpu: &mut Gpu) {
     for t in 1..=last {
         let way = if t / 70 % 2 == 0 { game::LEFT } else { game::RIGHT };
         game.tick(way | if t % 8 < 4 { game::FIRE } else { 0 });
-        scene.tick(game);
+        scene.tick(game, view);
         let began = Instant::now();
-        gpu.draw_scene(&scene.frame(0.5, (w, h)));
+        gpu.draw_scene(&scene.frame(0.5, (w, h), true));
         slowest = slowest.max(began.elapsed());
         if ticks.contains(&t) {
             if args.iter().any(|a| a == "menu") {
@@ -130,7 +137,7 @@ fn shots(args: &[String], game: &mut Game, gpu: &mut Gpu) {
             }
             let px = gpu.read_back().iter().map(|p| p | 0xFF00_0000).collect();
             let png = galaga_voxel::png::encode(&galaga_voxel::png::Image { w, h, px });
-            save(&Path::new(&args[0]).join(format!("voxel-{t}.png")), &png);
+            save(&Path::new(&args[0]).join(format!("{view:?}-{t}.png").to_lowercase()), &png);
         }
     }
     println!("{}: slowest picture took {slowest:?} to ask for", gpu.name());
@@ -193,7 +200,7 @@ fn run(
         if window.is_key_pressed(Key::F11, KeyRepeat::No) {
             settings.fullscreen = !settings.fullscreen;
         }
-        for (key, view) in [(Key::F1, View::Classic), (Key::F3, View::Voxel)] {
+        for (key, view) in [(Key::F1, View::Classic), (Key::F3, View::Voxel), (Key::F4, View::First), (Key::F6, View::Third)] {
             if window.is_key_pressed(key, KeyRepeat::No) {
                 settings.view = view;
             }
@@ -202,6 +209,9 @@ fn run(
             if pad.held(button) && !last_pad.held(button) {
                 settings.view = settings.view.step(by);
             }
+        }
+        if window.is_key_pressed(Key::M, KeyRepeat::No) || (pad.held(pad::Y) && !last_pad.held(pad::Y)) {
+            settings.radar = !settings.radar;
         }
         if gpu.is_none() {
             settings.view = View::Classic;
@@ -242,7 +252,7 @@ fn run(
             }
             game.tick(held);
             audio.push(game.sound());
-            scene.tick(game);
+            scene.tick(game, settings.view);
             let now = game.scores();
             table_rest = if now == table { 0 } else { table_rest + 1 };
             if table_rest > SCORES_REST {
@@ -252,7 +262,7 @@ fn run(
         }
 
         let size = window.get_size();
-        let voxel = settings.view == View::Voxel;
+        let voxel = settings.view != View::Classic;
         let changed = (voxel && !menu.is_open()) || *settings != before || ticks > 0 || pressed != 0 || was_open != menu.is_open() || size != last_size || pad.kind != last_pad.kind;
         last_pad = pad;
         // A minimized window has no size.
@@ -262,7 +272,7 @@ fn run(
             match gpu.as_deref_mut() {
                 Some(gpu) if voxel => {
                     let alpha = if menu.is_open() { 1.0 } else { clock.alpha() };
-                    gpu.draw_scene(&scene.frame(alpha, size));
+                    gpu.draw_scene(&scene.frame(alpha, size, settings.radar));
                     if menu.is_open() {
                         letters.clear();
                         letters.resize(size.0 * size.1, 0);

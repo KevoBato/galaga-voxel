@@ -50,7 +50,7 @@ mod card {
     use windows_sys::Win32::Graphics::OpenGL::*;
 
     use crate::game::W;
-    use crate::scene::{Frame, Light, Solid, Spot, MAX_LIGHTS};
+    use crate::scene::{Frame, Solid, Spot, MAX_LIGHTS};
     use crate::voxel::{Mesh, FLOATS};
 
     const BGRA: u32 = 0x80E1;
@@ -157,14 +157,15 @@ uniform int lights;
 uniform vec4 light_at[MAX_LIGHTS];     // place, radius
 uniform vec4 light_rgb[MAX_LIGHTS];
 uniform float opacity;
+uniform vec3 sun;
 in vec3 world;
 flat in vec3 normal;
 flat in vec4 paint;
 out vec4 colour;
 void main() {
     vec3 n = normalize(normal);
-    // A key light from the upper left in front, and a dim blue one below.
-    float key = max(dot(n, normalize(vec3(-0.45, -0.5, 0.75))), 0.0);
+    // The main light, and a dim blue one from below.
+    float key = max(dot(n, normalize(sun)), 0.0);
     float fill = max(dot(n, normalize(vec3(0.5, 0.8, 0.2))), 0.0);
     vec3 light = vec3(0.34, 0.35, 0.42) + key * vec3(0.92, 0.88, 0.82) + fill * vec3(0.10, 0.14, 0.26);
     vec3 thrown = vec3(0.0);
@@ -206,6 +207,15 @@ void main() {
         colour = vec4(shade.rgb, shade.a * near * near);
         return;
     }
+    if (what == 4) {                 // a picture made smaller: keep the brightest
+        ivec2 from = ivec2(floor(at - fwidth(at) * 0.5)), to = max(from, ivec2(ceil(at + fwidth(at) * 0.5)) - 1);
+        vec3 most = vec3(0.0);
+        for (int y = from.y; y <= to.y; y++)
+            for (int x = from.x; x <= to.x; x++)
+                most = max(most, texelFetch(picture, clamp(ivec2(x, y), ivec2(0), textureSize(picture, 0) - 1), 0).rgb);
+        colour = vec4(most, 1.0);
+        return;
+    }
     vec3 p = texelFetch(picture, clamp(ivec2(floor(at)), ivec2(0), textureSize(picture, 0) - 1), 0).rgb;
     // 2 is a whole picture; 3 leaves black out.
     if (what == 3 && p == vec3(0.0)) discard;
@@ -216,6 +226,7 @@ void main() {
     const GLOW: f32 = 1.0;
     const PICTURE: f32 = 2.0;
     const LETTERS: f32 = 3.0;
+    const SMALL: f32 = 4.0;
     /// Floats per corner of a flat shape.
     const FLAT_FLOATS: usize = 9;
 
@@ -442,15 +453,16 @@ void main() {
 
                 glDisable(GL_BLEND);
                 glEnable(GL_DEPTH_TEST);
-                self.set_scene(&frame.camera, &frame.lights);
+                self.set_scene(frame);
                 for solid in &frame.solids {
                     self.draw_solid(solid, 1.0);
                 }
                 // What shines is added to what is behind it.
                 glEnable(GL_BLEND);
                 glDepthMask(0);
-                let still = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-                self.draw_solid(&Solid { mesh: frame.beam.clone(), at: [0.0, 0.0, -4.0], axes: still }, 0.75);
+                for beam in &frame.beams {
+                    self.draw_solid(beam, if frame.beams.len() > 1 { 0.2 } else { 0.75 });
+                }
                 glDisable(GL_DEPTH_TEST);
                 self.draw_shapes(&Shapes::spots(&frame.glows, GLOW), 0);
 
@@ -466,8 +478,25 @@ void main() {
                     bars.rect([left, top, left + wide, top + tall], uv, [0.0; 4], [0.0; 4], LETTERS);
                 }
                 self.draw_shapes(&bars, self.pictures[1]);
+                if let Some((picture, k)) = &frame.radar {
+                    self.draw_radar(picture, *k, (w as f32, tall));
+                }
             }
             self.tidy();
+        }
+
+        /// Shows the field small in the corner, under the score.
+        unsafe fn draw_radar(&self, picture: &[u32], k: f32, (right, top): (f32, f32)) {
+            let rows = picture.len() / W;
+            let edge = (k * 2.0).ceil();
+            let (wide, tall) = ((W as f32 * k).round(), ((rows - 32) as f32 * k).round());
+            let (x, y) = (right - wide - edge * 4.0, top + edge * 2.0);
+            let mut shapes = Shapes::default();
+            let border = [0.18, 0.30, 0.50, 1.0];
+            shapes.rect([x - edge, y - edge, x + wide + edge, y + tall + edge], [0.0; 4], border, border, FILL);
+            shapes.rect([x, y, x + wide, y + tall], [0.0, 16.0, W as f32, (rows - 16) as f32], [0.0; 4], [0.0; 4], SMALL);
+            upload(self.pictures[0], picture, W, rows);
+            self.draw_shapes(&shapes, self.pictures[0]);
         }
 
         /// Draws a picture the size of the window.
@@ -543,11 +572,13 @@ void main() {
         }
 
         /// Sets what is the same for everything solid.
-        unsafe fn set_scene(&self, camera: &[[f32; 4]; 4], lights: &[Light]) {
+        unsafe fn set_scene(&self, frame: &Frame) {
+            let Frame { camera, lights, sun, .. } = frame;
             let gl = &self.gl;
             (gl.glUseProgram)(self.solid);
             let at = |name: &CStr| (gl.glGetUniformLocation)(self.solid, name.as_ptr());
             (gl.glUniformMatrix4fv)(at(c"camera"), 1, 1, camera.as_ptr().cast());
+            (gl.glUniform3f)(at(c"sun"), sun[0], sun[1], sun[2]);
             let lights = &lights[..lights.len().min(MAX_LIGHTS)];
             (gl.glUniform1i)(at(c"lights"), lights.len() as i32);
             if !lights.is_empty() {

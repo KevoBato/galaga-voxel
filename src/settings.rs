@@ -14,11 +14,21 @@ pub enum View {
     Classic,
     /// Solid models in space, seen from above.
     Voxel,
+    /// From the ship itself.
+    First,
+    /// From behind the ship.
+    Third,
 }
 
-pub const VIEWS: [(&str, View); 2] = [("CLASSIC", View::Classic), ("VOXEL", View::Voxel)];
+pub const VIEWS: [(&str, View); 4] =
+    [("CLASSIC", View::Classic), ("VOXEL", View::Voxel), ("FIRST PERSON", View::First), ("THIRD PERSON", View::Third)];
 
 impl View {
+    /// Goes along with the ship.
+    pub fn rides(self) -> bool {
+        matches!(self, Self::First | Self::Third)
+    }
+
     fn place(self) -> usize {
         VIEWS.iter().position(|v| v.1 == self).unwrap_or(0)
     }
@@ -36,6 +46,8 @@ impl View {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub view: View,
+    /// Shows the whole field in a corner of the ship's views.
+    pub radar: bool,
     pub fullscreen: bool,
     pub volume: u32,
     /// Places in `LIVES` and `DIFFICULTIES`.
@@ -47,7 +59,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { view: View::Classic, fullscreen: false, volume: MAX_VOLUME, lives: 1, difficulty: 0, dead_zone: 35 }
+        Self { view: View::Classic, radar: true, fullscreen: false, volume: MAX_VOLUME, lives: 1, difficulty: 0, dead_zone: 35 }
     }
 }
 
@@ -64,6 +76,7 @@ impl Settings {
                     let found = VIEWS.iter().find(|v| v.0.eq_ignore_ascii_case(value));
                     s.view = found.map_or(s.view, |v| v.1);
                 }
+                "radar" => s.radar = value != "off",
                 "fullscreen" => s.fullscreen = value == "on",
                 "volume" => s.volume = number(s.volume, MAX_VOLUME),
                 "lives" => s.lives = LIVES.iter().position(|l| l.0.to_string() == value).unwrap_or(s.lives),
@@ -80,8 +93,9 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "view = {}\nfullscreen = {}\nvolume = {}\nlives = {}\ndifficulty = {}\ndead_zone = {}\n",
+            "view = {}\nradar = {}\nfullscreen = {}\nvolume = {}\nlives = {}\ndifficulty = {}\ndead_zone = {}\n",
             self.view.name().to_lowercase(),
+            if self.radar { "on" } else { "off" },
             if self.fullscreen { "on" } else { "off" },
             self.volume,
             LIVES[self.lives].0,
@@ -108,7 +122,7 @@ mod tests {
 
     #[test]
     fn settings_survive_saving_and_loading() {
-        let s = Settings { view: View::Voxel, fullscreen: true, volume: 3, lives: 3, difficulty: 2, dead_zone: 20 };
+        let s = Settings { view: View::Third, radar: false, fullscreen: true, volume: 3, lives: 3, difficulty: 2, dead_zone: 20 };
         assert_eq!(Settings::parse(&s.to_text()), s);
         let nonsense = "volume = 99\nlives = 9\n???\ndifficulty = silly\ndead_zone = -1";
         assert_eq!(Settings::parse(nonsense), Settings::default());
