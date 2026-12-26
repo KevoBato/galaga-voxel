@@ -255,13 +255,15 @@ const CURVE: [f32; 2] = [0.0034, 0.0019];
 /// up more, to bring them as near the top.
 const FAR_ROW: f32 = 40.0;
 /// And enemies are this much bigger, as their rows are farther apart.
-const GROW: [f32; 2] = [0.3, 0.6];
+const GROW: [f32; 2] = [0.6, 0.6];
 /// And enemies stand up from the field this much, to be seen from the front.
 const STAND: [f32; 2] = [1.2, 0.9];
 
 /// The slopes seen in third person and in first.
 const BEHIND: (f32, f32) = (-0.78, 0.36);
 const INSIDE: (f32, f32) = (-0.36, 0.98);
+/// And at least this far to each side, in first person and in third.
+const SIDES: [f32; 2] = [0.84, 0.58];
 
 /// The curve that shows the bosses as far up a view that sees `more` times as
 /// much, from slope `low` up, as this one does in a wide window.
@@ -270,6 +272,13 @@ fn curve_for(curve: f32, eye: [f32; 3], low: f32, more: f32) -> f32 {
     let slope = (curve * rise - eye[2]) / far;
     ((low + (slope - low) * more) * far + eye[2]) / rise
 }
+
+/// Enemies first seen above this row have come in at the top.
+const ENTRY: f32 = 32.0;
+/// Ticks they take to come down to where the game has them.
+const ARRIVAL: f32 = 44.0;
+/// Shots leave the window from this row to the last they reach.
+const LEAVING: (f32, f32) = (70.0, 10.0);
 
 const NEAR: f32 = 20.0;
 const FAR: f32 = 4000.0;
@@ -348,13 +357,13 @@ impl Camera {
     }
 
     /// A camera level with the field at `eye`, seeing slopes from `low` to
-    /// `high` above its own height. `edges` are the parts of the height taken
+    /// `high` above its own height, and `sides` to each side at least. `edges` are the parts of the height taken
     /// at the top and bottom. Also gives how many times more it sees upward,
     /// in a tall window.
-    fn level(eye: [f32; 3], (low, high): (f32, f32), aspect: f32, edges: [f32; 2]) -> (Self, f32) {
+    fn level(eye: [f32; 3], (low, high): (f32, f32), sides: f32, aspect: f32, edges: [f32; 2]) -> (Self, f32) {
         let room = 2.0 * (1.0 - edges[0] - edges[1]).max(0.1);
         // Tall windows see more above, not less to the sides.
-        let zoom = (room / (high - low)).min(aspect / 0.58);
+        let zoom = (room / (high - low)).min(aspect / sides);
         let shift = 2.0 * edges[1] - 1.0 - low * zoom;
         let cam = Self { eye, tilt: PI / 2.0, zoom: [zoom / aspect, zoom], shift: [0.0, shift], near: 3.0 };
         (cam, room / zoom / (high - low))
@@ -371,6 +380,18 @@ impl Camera {
             shift: pair(self.shift, to.shift),
             near: if t > 0.0 { to.near } else { self.near },
         }
+    }
+
+    /// How far `at` must go along `way`, which leads up the window, to be out
+    /// of it.
+    fn way_out(&self, at: [f32; 3], way: [f32; 3]) -> f32 {
+        let (mut seen, mut out) = (0.0, 1200.0);
+        for _ in 0..16 {
+            let middle = (seen + out) / 2.0;
+            let [_, y, far] = self.project(std::array::from_fn(|k| at[k] + way[k] * middle));
+            if y < 1.08 && far > 0.0 { seen = middle } else { out = middle }
+        }
+        out
     }
 
     fn rows(&self) -> [[f32; 4]; 4] {
@@ -413,6 +434,9 @@ pub struct Scene {
     /// Whether the view uses the whole window, and the field as last fitted.
     whole: bool,
     tall: Tall,
+    /// For each enemy, how much of its way in from above the window is left,
+    /// from 1 to 0; this tick and the last.
+    arrivals: [(f32, f32); ENEMIES.end],
     /// How tightly each captured ship keeps to its boss, from 0 to 1.
     ties: [f32; 4],
     /// The field the writing was placed on.
@@ -461,6 +485,7 @@ impl Scene {
             whole: false,
             tall: Tall::default(),
             written: Tall::default(),
+            arrivals: [(0.0, 0.0); ENEMIES.end],
             ties: [0.0; 4],
             room: [0; 2],
             bars: Arc::new(vec![0; W * BAR * 2]),
@@ -512,6 +537,7 @@ impl Scene {
             self.now[slot] = new;
         }
         self.follow_ship();
+        self.let_in();
         self.tie_ships();
         self.read_tiles(game);
 
@@ -566,6 +592,19 @@ impl Scene {
         let less = self.jump * 0.1;
         self.jump -= less;
         self.follow.1 -= less;
+    }
+
+    /// Enemies that come in at the top of the field begin above the window.
+    fn let_in(&mut self) {
+        for (i, left) in self.arrivals.iter_mut().enumerate() {
+            left.0 = left.1;
+            left.1 = (left.1 - 1.0 / ARRIVAL).max(0.0);
+            match (self.now[i], self.before[i]) {
+                (Some(s), None) if s.at.1 < ENTRY => *left = (1.0, 1.0),
+                (None, _) => *left = (0.0, 0.0),
+                _ => {}
+            }
+        }
     }
 
     /// A captured ship close behind its boss stays that close.
@@ -651,8 +690,8 @@ impl Scene {
             let aspect = w as f32 / h as f32;
             let behind = W as f32 / 2.0 + (follow - W as f32 / 2.0) * 0.9;
             let edges = room.map(|r| r as f32 / h as f32);
-            let (third, more_behind) = Camera::level([behind, SHIP_Y + 88.0, 52.0], BEHIND, aspect, edges);
-            let (inside, more_inside) = Camera::level([follow, SHIP_Y + 2.0, 6.0], INSIDE, aspect, edges);
+            let (third, more_behind) = Camera::level([behind, SHIP_Y + 88.0, 52.0], BEHIND, SIDES[1], aspect, edges);
+            let (inside, more_inside) = Camera::level([follow, SHIP_Y + 2.0, 6.0], INSIDE, SIDES[0], aspect, edges);
             grown = [1.0 + GROW[0] * (more_inside - 1.0).min(1.0), 1.0 + GROW[1] * (more_behind - 1.0).min(1.0)];
             curves = [curve_for(CURVE[0], inside.eye, INSIDE.0, more_inside), curve_for(CURVE[1], third.eye, BEHIND.0, more_behind)];
             camera = camera.toward(&third.toward(&inside, first), ride);
@@ -698,6 +737,17 @@ impl Scene {
                 at[1] += (tall.row(boss) + y - boss - at[1]) * tie;
             }
             at[2] += lift(at[1]);
+            let away = if s.is_shot() && s.colour == 0x09 {
+                ((LEAVING.0 - y) / (LEAVING.0 - LEAVING.1)).clamp(0.0, 1.0)
+            } else {
+                self.arrivals.get(slot).map_or(0.0, |a| between(a.0, a.1))
+            };
+            if away > 0.0 {
+                // Up the field from above, up into the sky from the ship.
+                let way = [0.0, ride - 1.0, ride];
+                let far = camera.way_out(at, way) * away * away;
+                at = std::array::from_fn(|k| at[k] + way[k] * far);
+            }
             let hood = if s.is_flying() { ride * first } else { 0.0 };
             let lean = between(old.lean, s.lean) * (1.0 - 0.6 * hood);
             let mut size = between(old.size, s.size) * (1.0 - (1.0 - HOOD_SIZE) * hood);
@@ -861,7 +911,7 @@ mod tests {
 
     #[test]
     fn dead_ahead_is_the_middle_of_first_person() {
-        let cam = Camera::level([60.0, SHIP_Y, 6.0], INSIDE, 16.0 / 9.0, [0.0; 2]).0;
+        let cam = Camera::level([60.0, SHIP_Y, 6.0], INSIDE, SIDES[0], 16.0 / 9.0, [0.0; 2]).0;
         let [near, far] = [240.0, 30.0].map(|y| cam.project([60.0, y, 0.0]));
         assert!(near[0].abs() < 1e-5 && far[0].abs() < 1e-5);
         assert!(cam.project([80.0, 100.0, 0.0])[0] > 0.0, "right is right");
@@ -870,12 +920,26 @@ mod tests {
     }
 
     #[test]
+    fn arriving_enemies_start_above_the_window() {
+        for ride in [0.0, 0.5, 1.0] {
+            let above = Camera::fit((1080, 1920), 64);
+            let (behind, _) = Camera::level([112.0, SHIP_Y + 88.0, 52.0], BEHIND, SIDES[1], 0.5625, [0.0; 2]);
+            let cam = above.toward(&behind, ride);
+            let (at, way) = ([112.0, 16.0, 40.0 * ride], [0.0, ride - 1.0, ride]);
+            assert!(cam.project(at)[1] < 1.0);
+            let far = cam.way_out(at, way);
+            let y = cam.project([112.0, 16.0 + way[1] * far, at[2] + way[2] * far])[1];
+            assert!((1.07..1.1).contains(&y), "{ride}: {y}");
+        }
+    }
+
+    #[test]
     fn upright_ship_views_fill_the_height() {
         // An iPhone 11, with its camera and the controls.
-        for (curve, eye, seen) in [(CURVE[0], [112.0, SHIP_Y + 2.0, 6.0], INSIDE), (CURVE[1], [112.0, SHIP_Y + 88.0, 52.0], BEHIND)] {
-            let wide = Camera::level(eye, seen, 16.0 / 9.0, [0.0; 2]);
+        for (curve, eye, seen, sides) in [(CURVE[0], [112.0, SHIP_Y + 2.0, 6.0], INSIDE, SIDES[0]), (CURVE[1], [112.0, SHIP_Y + 88.0, 52.0], BEHIND, SIDES[1])] {
+            let wide = Camera::level(eye, seen, sides, 16.0 / 9.0, [0.0; 2]);
             assert!((wide.1 - 1.0).abs() < 1e-5 && (curve_for(curve, eye, seen.0, wide.1) - curve).abs() < 1e-6);
-            let (cam, more) = Camera::level(eye, seen, 828.0 / 1792.0, [0.054, 0.132]);
+            let (cam, more) = Camera::level(eye, seen, sides, 828.0 / 1792.0, [0.054, 0.132]);
             let z = curve_for(curve, eye, seen.0, more) * (NOSE_Y - FAR_ROW).powi(2);
             let up = cam.project([112.0, FAR_ROW, z])[1];
             assert!((0.3..0.75).contains(&up), "bosses at {up}");
