@@ -1,52 +1,154 @@
-# Galaga Voxel
+<h1 align="center">Galaga Voxel</h1>
 
-*An unofficial fan project, not affiliated with or endorsed by Bandai Namco.*
+<p align="center"><em>An unofficial fan project, not affiliated with or endorsed by Bandai Namco.</em></p>
 
-Galaga (1981) on Windows and Linux, from your own `galaga.zip`. It has the classic arcade view,
-a voxel view with every ship a solid model in a 3D starfield, and first and third person views.
+<p align="center"><strong>This project is made with the help of AI.</strong></p>
 
-No ROM data is included. You need the MAME set `galaga` (Namco rev. B). Put `galaga.zip` beside the
-program or in a `roms` folder there, or choose it when the game asks.
+Play the 1981 arcade classic **Galaga** in 3D on Windows, Linux and iPhone. Fight solid voxel enemies in a 3D
+starfield, fly in first or third person, or play it the original way. Bring your own `galaga.zip`.
 
-On Linux the AppImage also looks in `~/.local/share/galaga-voxel` (where settings and scores are kept) and in
-Batocera's `roms/mame`. For Batocera's Ports, see [`linux/batocera`](linux/batocera).
+<p align="center">
+  <img src="docs/screenshot_voxel.png" alt="Voxel view: the fighter shooting at the formation" width="460" />
+  &nbsp;
+  <img src="docs/screenshot_first_person.png" alt="First-person view: a bee diving past the fighter's nose" width="460" />
+</p>
+<p align="center">
+  <img src="docs/screenshot_third_person.png" alt="Third-person view: a Boss Galaga's tractor beam above the fighter" width="460" />
+  &nbsp;
+  <img src="docs/screenshot_tractor_beam.png" alt="First-person view: looking up into a tractor beam" width="460" />
+</p>
+
+- **Four views:** classic, voxel, first person and third person, with detailed voxel ships and enemies
+- **Controllers** on Windows, Linux and iPhone, and touch controls on iPhone
+- **In-game menu** for the view, volume, lives, difficulty and more
+
+Built on [monkeyx-net/galaga](https://github.com/monkeyx-net/galaga), which translated the arcade game to C.
+
+---
+
+## Quick start
+
+You need your own `galaga.zip` (the MAME set `galaga`, Namco rev. B). Downloads are on this repository's Releases page.
+
+- **Windows:** put `galaga-windows-x86_64.exe` in a folder of its own, such as in Documents, and run it.
+  Choose your `galaga.zip` when it asks. It only asks once.
+- **Linux and Batocera:** see [Linux](#linux).
+- **iPhone:** see [iPhone](#iphone).
+
+Press **`Esc`**, or **Back** on a controller, for the menu, and choose **NEW GAME**. It puts the coins in
+for you.
+
+---
 
 ## Controls
 
 | Action | Keyboard | Controller |
 | :--- | :--- | :--- |
-| Move | Left / Right or A / D | D-pad or left stick |
-| Fire | Space, Z or Left Ctrl | A, X or right trigger |
-| Start | 1 or 2 (after a coin) | Start (puts the coin in for you) |
-| Coin | 5 or C | |
-| Menu, which pauses the game | Esc | Back, or Start in a game |
-| View | F1 classic, F3 voxel, F4 first person, F6 third person | LB / RB |
-| Radar, in first and third person | M | Y |
-| Full screen | F11 | |
+| Move | **`Left`** / **`Right`** or **`A`** / **`D`** | D-pad or left stick |
+| Fire | **`Space`**, **`Z`** or **`Left Ctrl`** | A, X or right trigger |
+| Start | **`1`** or **`2`** players, after a coin | Start, which puts the coin in for you |
+| Insert a coin | **`5`** or **`C`** | |
+| Menu, which pauses the game | **`Esc`** | Back, or Start in a game |
+| Change the view | **`F1`** classic, **`F3`** voxel, **`F4`** first person, **`F6`** third person | LB / RB |
+| Radar, in first and third person | **`M`** | Y |
+| Full screen | **`F11`** | |
 
-**New Game** in the menu also puts the coins in. Lives and difficulty change with the next game, because
-the arcade machine reads them when it is switched on. Settings and high scores are kept beside the program.
+Buttons are named as on an Xbox controller; PlayStation, Nintendo and other controllers use the ones in
+the same places.
 
-The 3D views need a graphics card with OpenGL 3.3. The ships and enemies are detailed models of this project's own, in the colours of your ROM; the rest is made
-from its pictures. `--models FILE` saves a picture of every model from several sides.
+Lives and difficulty change with the next game, because the arcade machine reads them when it is switched on.
+Settings and high scores are kept beside the program, or on Linux in `~/.local/share/galaga-voxel`.
+
+### Command-line options
+
+| Option | Effect |
+| :--- | :--- |
+| `--voxel`, `--first`, `--third` | Start in that view |
+| `--fullscreen` | Start in full screen |
+| `--models FILE` | Save a picture of every model from several sides |
+
+---
+
+## ROM setup
+
+> **Note:** No copyrighted ROM or PROM data is included in this repository or in the downloads. You must supply
+> your own legally obtained **Galaga (Namco rev. B)** arcade ROM set.
+
+Put `galaga.zip` beside the program or in a `roms` folder there, or on Windows choose it when the game asks. Its files
+are recognized by their contents, so their names don't matter.
+
+---
+
+## Linux
+
+`galaga-linux-x86_64.AppImage` is for 64-bit Intel and AMD computers with X11 or Wayland (through Xwayland). It needs
+glibc 2.35 or later, which Ubuntu 22.04, Debian 12 and current Fedora, Arch and openSUSE have. Make it executable
+and run it:
+
+```sh
+chmod +x galaga-linux-x86_64.AppImage
+./galaga-linux-x86_64.AppImage
+```
+
+It uses a `galaga.zip` in its own folder or in `~/.local/share/galaga-voxel`. If your system has no FUSE, add
+`--appimage-extract-and-run`.
+
+### Batocera
+
+1. Have `galaga.zip` in the `mame` or `fbneo` ROM folder. The game finds it there.
+2. Put the AppImage in `/userdata/system/add-ons/galaga-voxel/` and make it executable.
+3. Put both files from [`linux/batocera`](linux/batocera) in `/userdata/roms/ports/`, and make the `.sh` one
+   executable.
+4. Choose **Main Menu > Game Settings > Update Gamelists**, then start it from **Ports**.
+
+**Hotkey + Start** closes the game. Its messages go to `/userdata/system/logs/galaga-voxel.log`.
+
+---
+
+## iPhone
+
+The app needs iOS 15 or later. `galaga-iphone.ipa` is unsigned, so install it with a sideloading app. It has no ROMs:
+it asks for your `galaga.zip` when it first starts, so put that in the Files app beforehand.
+
+| Touch | Action |
+| :--- | :--- |
+| Touch the right side | Start a game, then fire |
+| Drag on the left side | Move |
+| **MENU** | Open the menu, which pauses the game; tap a line to choose or change it |
+| **VIEW** | Next view |
+
+The on-screen buttons hide while you use a controller.
+
+---
 
 ## Building
 
-`cargo build --release` needs Rust and a C compiler (Visual Studio Build Tools on Windows).
+`cargo build --locked --release` needs Rust and a C compiler (Visual Studio Build Tools on Windows). The 3D views need
+a graphics card with OpenGL 3.3.
 
-On Linux, `linux/build.sh` makes the AppImage; run it on Ubuntu 22.04 so it starts on older systems too.
+- **Linux:** on Ubuntu 22.04, or in its container, run `sudo linux/build.sh packages` once and then `linux/build.sh`.
+  It makes `target/linux/galaga-linux-x86_64.AppImage`.
+- **iPhone:** `bash ios/build.sh` on a Mac makes `target/ios/Galaga.ipa`; the "iPhone app" workflow builds the same
+  file on GitHub.
 
-For iPhones, `ios/build.sh` makes an unsigned IPA for sideloading, on a Mac with Xcode; the "iPhone app" workflow does
-it on GitHub. The app asks for your `galaga.zip`, or finds it in its folder in the Files app. Drag on the left half of
-the screen to move and tap the right half to fire, or connect a controller.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the tests.
 
-`cargo test --release` needs no ROMs. With `roms/galaga.zip` in place,
-`cargo test --release -- --include-ignored` also plays the game and compares 12,000 frames of memory,
-picture and sound with a known-good run.
+| File | Description |
+| :--- | :--- |
+| [`core/`](core) | The arcade game in C, and a small interface for Rust |
+| [`src/main.rs`](src/main.rs) | Window, keyboard and controller input, and the game's main loop |
+| [`src/game.rs`](src/game.rs) | Running the core: ticks, sprites, sound, scores and switches |
+| [`src/scene.rs`](src/scene.rs) | What the 3D views show, and their cameras |
+| [`src/sculpt.rs`](src/sculpt.rs), [`src/voxel.rs`](src/voxel.rs) | Detailed ships and enemies, and models made from the game's pictures |
+| [`src/gpu.rs`](src/gpu.rs) | Drawing on the graphics card |
+| [`src/menu.rs`](src/menu.rs) | In-game menu for keyboard, controller and touch |
+| [`src/linux.rs`](src/linux.rs), [`src/sdl.rs`](src/sdl.rs), [`linux/`](linux) | Linux graphics, full screen, sound and controllers, and the AppImage |
+| [`src/mobile.rs`](src/mobile.rs), [`src/ios.rs`](src/ios.rs), [`ios/`](ios) | iPhone app |
 
-## Licence
+---
+
+## License
 
 This project's own code is under the [MIT License](LICENSE); parts come from
 [digdug-voxel](https://github.com/KevoBato/digdug-voxel). The game core in [`core/`](core) is from
-[monkeyx-net/galaga](https://github.com/monkeyx-net/galaga), under the
-[Apache License 2.0](core/LICENSE).
+[monkeyx-net/galaga](https://github.com/monkeyx-net/galaga), under the [Apache License 2.0](core/LICENSE).
