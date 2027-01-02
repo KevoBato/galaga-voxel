@@ -3,13 +3,13 @@
 //! `Gpu::new` fails where this isn't possible; the caller then shows the
 //! classic view with the processor.
 
-#[cfg(any(windows, target_os = "ios", target_os = "linux"))]
+#[cfg(any(windows, target_os = "ios", target_os = "android", target_os = "linux"))]
 pub use card::Gpu;
 
-#[cfg(not(any(windows, target_os = "ios", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "ios", target_os = "android", target_os = "linux")))]
 pub use stub::Gpu;
 
-#[cfg(not(any(windows, target_os = "ios", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "ios", target_os = "android", target_os = "linux")))]
 mod stub {
     use crate::scene::Frame;
 
@@ -41,7 +41,7 @@ mod stub {
 }
 
 /// The older OpenGL functions, which Windows has in its own library.
-#[cfg(any(target_os = "ios", target_os = "linux"))]
+#[cfg(any(target_os = "ios", target_os = "android", target_os = "linux"))]
 #[allow(non_snake_case)]
 mod older {
     use std::ffi::c_void;
@@ -66,8 +66,9 @@ mod older {
     pub const GL_UNSIGNED_BYTE: u32 = 0x1401;
     pub const GL_VERSION: u32 = 0x1F02;
 
-    #[cfg(target_os = "ios")]
-    #[link(name = "OpenGLES", kind = "framework")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    #[cfg_attr(target_os = "ios", link(name = "OpenGLES", kind = "framework"))]
+    #[cfg_attr(target_os = "android", link(name = "GLESv3"))]
     extern "C" {
         pub fn glBindTexture(target: u32, texture: u32);
         pub fn glBlendFunc(from: u32, to: u32);
@@ -137,7 +138,7 @@ mod older {
     }
 }
 
-#[cfg(any(windows, target_os = "ios", target_os = "linux"))]
+#[cfg(any(windows, target_os = "ios", target_os = "android", target_os = "linux"))]
 mod card {
     use std::collections::HashMap;
     use std::ffi::{c_char, c_void, CStr};
@@ -149,7 +150,7 @@ mod card {
     #[cfg(windows)]
     use windows_sys::Win32::Graphics::OpenGL::*;
 
-    #[cfg(any(target_os = "ios", target_os = "linux"))]
+    #[cfg(any(target_os = "ios", target_os = "android", target_os = "linux"))]
     use super::older::*;
     use crate::game::W;
     #[cfg(target_os = "linux")]
@@ -157,9 +158,11 @@ mod card {
     use crate::scene::{Frame, Solid, Spot, MAX_LIGHTS};
     use crate::voxel::{Mesh, FLOATS};
 
-    const BGRA: u32 = 0x80E1;
+    /// The order of a pixel's bytes: BGRA. OpenGL ES only has RGBA for certain,
+    /// so on Android `upload` has the card swap red and blue as it reads.
+    const BGRA: u32 = if cfg!(target_os = "android") { 0x1908 } else { 0x80E1 };
     /// How pictures are kept: Apple takes BGRA pixels only for plain RGBA.
-    const STORED: u32 = if cfg!(target_os = "ios") { 0x1908 } else { RGBA8 };
+    const STORED: u32 = if cfg!(any(target_os = "ios", target_os = "android")) { 0x1908 } else { RGBA8 };
     const RGBA8: u32 = 0x8058;
     const DEPTH24: u32 = 0x81A6;
     const CLAMP_TO_EDGE: i32 = 0x812F;
@@ -184,13 +187,15 @@ mod card {
         wglGetProcAddress(name.as_ptr()).filter(|f| !matches!(*f as usize as isize, -1..=3))
     }
 
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     unsafe fn find(name: &'static str) -> Option<unsafe extern "system" fn() -> isize> {
         extern "C" {
             fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
         }
-        // Apple's RTLD_DEFAULT: look in everything already loaded.
-        let found = dlsym(-2isize as *mut c_void, name.as_ptr().cast());
+        // RTLD_DEFAULT, which Apple and Android number differently: look in
+        // everything already loaded.
+        let everywhere = if cfg!(target_os = "ios") { -2isize } else { 0 };
+        let found = dlsym(everywhere as *mut c_void, name.as_ptr().cast());
         (!found.is_null()).then(|| std::mem::transmute(found))
     }
 
@@ -434,13 +439,13 @@ void main() {
 
     /// On iOS the app owns the context, and shows what is in its own
     /// framebuffer. These are that and its colour part.
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     struct Surface {
         frame: u32,
         part: u32,
     }
 
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     impl Surface {
         fn bound() -> Self {
             let (mut frame, mut part) = (0, 0);
@@ -512,7 +517,7 @@ void main() {
 
         /// Takes over the OpenGL ES 3.0 context current on this thread, which
         /// must stay current for every later call.
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         pub fn current() -> Result<Self, String> {
             // Setting up changes what is bound, so note the screen first.
             let screen = Surface::bound();
@@ -522,7 +527,7 @@ void main() {
 
         /// Shows the next picture in the framebuffer bound now. Call before
         /// drawing each one.
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         pub fn aim(&mut self) {
             self.surface = Surface::bound();
         }
@@ -545,7 +550,7 @@ void main() {
             let mut parts = version.split(['.', ' ']).map(|n| n.parse::<u32>().unwrap_or(0));
             let number = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
             // "OpenGL ES 3.0" is asked for by the app itself.
-            if !cfg!(target_os = "ios") && number < (3, 3) || name.contains("GDI Generic") {
+            if !cfg!(any(target_os = "ios", target_os = "android")) && number < (3, 3) || name.contains("GDI Generic") {
                 return Err(format!("needs OpenGL 3.3, but {name} has {version}"));
             }
             // No waiting for the monitor: `FrameClock` sets the pace.
@@ -748,6 +753,9 @@ void main() {
                 glReadPixels(0, 0, w, h, BGRA, GL_UNSIGNED_BYTE, raw.as_mut_ptr().cast());
                 assert_eq!(glGetError(), 0, "OpenGL reported an error");
             }
+            if cfg!(target_os = "android") {
+                raw.iter_mut().for_each(|p| *p = *p & 0xFF00_FF00 | (*p & 0xFF) << 16 | *p >> 16 & 0xFF);
+            }
             raw.chunks(w as usize).rev().flatten().map(|p| p & 0xFF_FFFF).collect()
         }
 
@@ -756,13 +764,13 @@ void main() {
             // SAFETY: the context is current.
             unsafe {
                 self.finish();
-                #[cfg(target_os = "ios")]
+                #[cfg(any(target_os = "ios", target_os = "android"))]
                 {
                     self.copy(self.canvas.done, self.surface.frame);
                     (self.gl.glBindFramebuffer)(FRAMEBUFFER, self.surface.frame);
                     (self.gl.glBindRenderbuffer)(RENDERBUFFER, self.surface.part);
                 }
-                #[cfg(not(target_os = "ios"))]
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 self.copy(self.canvas.done, 0);
             }
             self.surface.swap();
@@ -851,10 +859,15 @@ void main() {
         glBindTexture(GL_TEXTURE_2D, texture);
         let (w, h) = (w as i32, h as i32);
         glTexImage2D(GL_TEXTURE_2D, 0, STORED as i32, w, h, 0, BGRA, GL_UNSIGNED_BYTE, pixels.as_ptr().cast());
+        if cfg!(target_os = "android") {
+            // Red is read from blue, and blue from red.
+            glTexParameteri(GL_TEXTURE_2D, 0x8E42, 0x1905);
+            glTexParameteri(GL_TEXTURE_2D, 0x8E44, 0x1903);
+        }
     }
 
     /// How shaders for OpenGL ES begin.
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     const ES_VERSION: &str = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;";
 
     /// Compiles a program.
@@ -866,7 +879,7 @@ void main() {
         let id = (gl.glCreateProgram)();
         for (kind, source) in [(VERTEX_SHADER, vertex), (FRAGMENT_SHADER, fragment)] {
             let shader = (gl.glCreateShader)(kind);
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "android"))]
             let source = &source.replace("#version 330", ES_VERSION);
             let (text, size) = (source.as_ptr() as *const c_char, source.len() as i32);
             (gl.glShaderSource)(shader, 1, &text, &size);

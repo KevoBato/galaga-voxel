@@ -4,7 +4,7 @@ pub mod frame_clock;
 pub mod game;
 pub mod gallery;
 pub mod gpu;
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub mod ios;
 #[cfg(target_os = "linux")]
 pub mod linux;

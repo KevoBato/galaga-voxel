@@ -29,6 +29,7 @@ enum { GV_PLAYING = 1, GV_MENU_OPEN = 2 };
 GvApp *gv_open(const char *folder, char *error, size_t size);
 bool gv_install_zip(const char *zip, const char *folder, char *error, size_t size);
 int32_t gv_frame(GvApp *app, const GvInput *input, float dt, uint32_t w, uint32_t h, char *error, size_t size);
+void gv_lost(GvApp *app);
 void gv_pause(GvApp *app);
 const GvQueue *gv_queue(GvApp *app);
 void gv_sound(const GvQueue *queue, float *out, uint32_t count);

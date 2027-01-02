@@ -1,5 +1,6 @@
-//! What the iPhone app (`ios/main.m`) calls. `ios/galaga.h` declares the same.
-//! All of it runs on the main thread, except `gv_sound`.
+//! What the iPhone app (`ios/main.m`) and the Android app (`android/bridge.c`)
+//! call. `ios/galaga.h` declares the same. Only one call may run at a time,
+//! except `gv_sound`.
 use std::ffi::{c_char, CStr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -123,6 +124,16 @@ pub unsafe extern "C" fn gv_frame(
     app.phone.update(&input, dt, (w as usize, h as usize));
     app.phone.draw(gpu);
     i32::from(app.phone.playing()) | i32::from(app.phone.menu_open()) << 1
+}
+
+/// Call when the system took the OpenGL context away, before drawing in a new one.
+///
+/// # Safety
+/// `app` must come from `gv_open`.
+#[no_mangle]
+pub unsafe extern "C" fn gv_lost(app: *mut App) {
+    (*app).gpu = None;
+    (*app).phone.redraw();
 }
 
 /// Call when the app leaves the screen.
